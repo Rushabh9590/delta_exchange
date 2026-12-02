@@ -6,7 +6,7 @@
  */
 
 let mmCurrentUnderlying = 'ALL';
-let mmSelectedExpiry = '';
+let mmSelectedExpiry = 'ALL';
 let mmLastData = null;
 let mmOnlyQualified = true;
 let mmSearchTerm = '';
@@ -129,7 +129,11 @@ async function loadMarketMakingStrikes(underlying = null, expiry = null, isBackg
   } else if (!['ALL', 'BTC', 'ETH'].includes(mmCurrentUnderlying)) {
     mmCurrentUnderlying = 'ALL';
   }
-  if (expiry !== null) mmSelectedExpiry = expiry;
+  if (expiry !== null && expiry !== undefined && String(expiry).trim() !== '') {
+    mmSelectedExpiry = expiry;
+  } else {
+    mmSelectedExpiry = 'ALL';
+  }
 
   const minBid = document.getElementById('mmInpMinBid')?.value;
   const minTicks = document.getElementById('mmInpMinTicks')?.value;
@@ -161,12 +165,7 @@ async function loadMarketMakingStrikes(underlying = null, expiry = null, isBackg
       (data.all_strikes || []).forEach(item => {
         if (!item.last_tick_time) item.last_tick_time = initNow;
       });
-      const validExpiries = (data.expiries || []).map(e => e.expiry);
-      if (validExpiries.length > 0 && (!mmSelectedExpiry || !validExpiries.includes(mmSelectedExpiry))) {
-        mmSelectedExpiry = data.selected_expiry || validExpiries[0];
-      } else {
-        mmSelectedExpiry = data.selected_expiry || mmSelectedExpiry;
-      }
+      mmSelectedExpiry = data.selected_expiry || 'ALL';
       const incomingQualSyms = (data.qualified_strikes || []).map(x => x.symbol);
       incomingQualSyms.forEach(sym => {
         if (!mmQualifiedSymbolsOrder.includes(sym)) {
@@ -174,7 +173,6 @@ async function loadMarketMakingStrikes(underlying = null, expiry = null, isBackg
         }
       });
       mmQualifiedSymbolsOrder = mmQualifiedSymbolsOrder.filter(sym => incomingQualSyms.includes(sym));
-      populateMmExpiries(data.expiries || [], mmSelectedExpiry);
       renderMarketMakingView(data, isBackground);
 
       // Subscribe all option symbols to the Delta WebSocket tick stream
@@ -213,53 +211,6 @@ function subscribeAllMmOptionSymbols(strikesList) {
   if (symbolsToSub.length > 0 && typeof addSubscribedSymbols === 'function') {
     addSubscribedSymbols(symbolsToSub);
     console.log(`[MM WS SUB] Subscribed to ${symbolsToSub.length} option symbols for ${mmCurrentUnderlying} ${mmSelectedExpiry}`);
-  }
-}
-
-/**
- * Populates expiration dropdown
- */
-function populateMmExpiries(expiries, selected) {
-  const sel = document.getElementById('mmSelExpiry');
-  if (!sel) return;
-
-  if (!expiries || expiries.length === 0) {
-    sel.innerHTML = '<option value="">No active expiries</option>';
-    return;
-  }
-
-  // Check if existing options match expiries to prevent recreating elements on every background sync
-  const currentOptions = Array.from(sel.options).map(o => o.value);
-  const newOptions = expiries.map(e => e.expiry);
-  const isSame = currentOptions.length === newOptions.length && currentOptions.every((v, i) => v === newOptions[i]);
-
-  if (isSame) {
-    // Only update option label text if changed
-    expiries.forEach((exp, idx) => {
-      const opt = sel.options[idx];
-      const newText = `${exp.label || exp.expiry} (${exp.total_strikes || 0} strikes)`;
-      if (opt.textContent !== newText) opt.textContent = newText;
-    });
-    if (selected && sel.value !== selected) {
-      sel.value = selected;
-    }
-    return;
-  }
-
-  sel.innerHTML = '';
-  expiries.forEach(exp => {
-    const opt = document.createElement('option');
-    opt.value = exp.expiry;
-    opt.textContent = `${exp.label || exp.expiry} (${exp.total_strikes || 0} strikes)`;
-    if (exp.expiry === selected) {
-      opt.selected = true;
-    }
-    sel.appendChild(opt);
-  });
-
-  if (!sel.value && expiries.length > 0) {
-    sel.value = expiries[0].expiry;
-    mmSelectedExpiry = expiries[0].expiry;
   }
 }
 
@@ -1153,16 +1104,8 @@ function onMmUnderlyingChange(asset) {
   try {
     localStorage.setItem('mm_filter_underlying', mmCurrentUnderlying);
   } catch (e) { }
-  mmSelectedExpiry = '';
-  loadMarketMakingStrikes(mmCurrentUnderlying, '');
-}
-
-/**
- * Handles dropdown expiry change
- */
-function onMmExpiryChange(expiry) {
-  mmSelectedExpiry = expiry;
-  loadMarketMakingStrikes(mmCurrentUnderlying, mmSelectedExpiry);
+  mmSelectedExpiry = 'ALL';
+  loadMarketMakingStrikes(mmCurrentUnderlying, 'ALL');
 }
 
 /**

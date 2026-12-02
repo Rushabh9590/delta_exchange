@@ -927,11 +927,6 @@
                 onclick="onMmUnderlyingChange('ETH')">ETH</button>
             </div>
 
-            <!-- Expiry Selector -->
-            <select class="mm-select" id="mmSelExpiry" onchange="onMmExpiryChange(this.value)">
-              <option value="">Loading expiries...</option>
-            </select>
-
             <!-- Search Strike -->
             <div class="search-box">
               <svg viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -995,7 +990,7 @@
           <div class="mm-stat-card">
             <span class="mm-stat-label">Scanned Contracts</span>
             <div class="mm-stat-val" id="mmStatScanned">0</div>
-            <div class="mm-stat-sub">Calls & Puts across expiry</div>
+            <div class="mm-stat-sub">Calls & Puts across all expiries</div>
           </div>
 
           <div class="mm-stat-card" style="border-left: 3px solid #10b981;">
@@ -1864,7 +1859,7 @@
   <script src="/static/js/multileg.js?v=3.4.1"></script>
   <script src="/static/js/option_order_modal.js?v=3.7.0"></script>
   <script src="/static/js/optionchain.js?v=3.7.0"></script>
-  <script src="/static/js/mm_strikes.js?v=3.4.1"></script>
+  <script src="/static/js/mm_strikes.js?v=3.8.0"></script>
   <script src="/static/js/app.js?v=3.6.0"></script>
 </body>
 

@@ -42,6 +42,8 @@ if str(REPO_PATH) not in sys.path:
 
 from login import get_delta_client, load_credentials
 from multileg import (
+    get_all_products,
+    get_cached_bulk_tickers,
     get_option_chain_data,
     get_options_expiries_and_strikes,
     is_expiry_expired,
@@ -293,6 +295,90 @@ def calculate_mm_metrics(
     }
 
 
+def _evaluate_single_contract(
+    contract_sym: str,
+    product_id,
+    asset: str,
+    opt_type: str,
+    type_badge: str,
+    strike_val: float,
+    exp_code: str,
+    bid,
+    ask,
+    tick: float,
+    ltp,
+    mark_price,
+    volume: float,
+    oi: float,
+    oi_usd: float,
+    oi_reduce: bool,
+    is_atm: bool,
+    min_bid: float,
+    min_ticks: float,
+    min_edge: float,
+    check_alerts: bool
+) -> dict:
+    """Evaluates a single option contract and tracks its qualification duration & alerts."""
+    metrics = calculate_mm_metrics(
+        bid=bid,
+        ask=ask,
+        tick_size=tick,
+        min_bid_price=min_bid,
+        min_spread_ticks=min_ticks,
+        min_net_edge_pct=min_edge,
+        oi_reduce_only_mode=oi_reduce
+    )
+
+    now_eval = time.time()
+    if metrics["qualified"]:
+        if contract_sym not in _QUALIFIED_SINCE_MAP:
+            _QUALIFIED_SINCE_MAP[contract_sym] = now_eval
+        dur = now_eval - _QUALIFIED_SINCE_MAP[contract_sym]
+        time_str = format_qual_duration(dur)
+    else:
+        _QUALIFIED_SINCE_MAP.pop(contract_sym, None)
+        dur = None
+        time_str = "--"
+
+    item = {
+        "product_id": product_id,
+        "symbol": contract_sym,
+        "underlying": asset,
+        "option_type": opt_type,
+        "type_badge": type_badge,
+        "strike": strike_val,
+        "expiry": exp_code,
+        "tick_size": metrics["tick_size"],
+        "ltp": ltp,
+        "mark_price": mark_price,
+        "bid": metrics["bid"],
+        "ask": metrics["ask"],
+        "mid_price": metrics["mid_price"],
+        "spread": metrics["spread"],
+        "spread_ticks": metrics["spread_ticks"],
+        "net_edge": metrics["net_edge"],
+        "net_edge_pct": metrics["net_edge_pct"],
+        "volume": volume,
+        "open_interest": oi,
+        "open_interest_usd": oi_usd,
+        "oi_reduce_only_mode": oi_reduce,
+        "qualified": metrics["qualified"],
+        "qual_duration_sec": dur,
+        "qual_time_str": time_str,
+        "reasons_failed": metrics["reasons_failed"],
+        "is_atm": is_atm
+    }
+
+    if metrics["qualified"]:
+        if check_alerts:
+            check_strike_qual_alert(item, dur)
+    else:
+        if check_alerts:
+            reset_strike_alert(contract_sym)
+
+    return item
+
+
 def evaluate_mm_strikes(
     underlying: str = "BTC",
     expiry: str = None,
@@ -305,6 +391,7 @@ def evaluate_mm_strikes(
     """
     Scans live Delta Exchange option chain contracts, computes Market Making metrics,
     and returns categorized qualified strikes and overall statistics.
+    When expiry is None, empty, or 'ALL', scans ALL active non-expired expiries.
     """
     defaults = get_mm_config()
     min_bid = min_bid_price if min_bid_price is not None else defaults["min_bid_price"]
@@ -339,153 +426,140 @@ def evaluate_mm_strikes(
         }
 
     c = client or get_delta_client(require_auth=False)
-    chain_data = get_option_chain_data(underlying=asset, expiry=expiry, client=c)
-
-    selected_expiry = chain_data.get("selected_expiry")
-    spot_price = float(chain_data.get("spot_price") or 0.0)
-    atm_strike = chain_data.get("atm_strike")
-    expiries = chain_data.get("expiries", [])
-    raw_rows = chain_data.get("chain", [])
+    scan_all_expiries = (expiry is None or str(expiry).strip().upper() in ("", "ALL"))
 
     all_evaluated = []
     qualified_strikes = []
 
-    for row in raw_rows:
-        strike_val = row.get("strike")
+    if scan_all_expiries:
+        exp_info = get_options_expiries_and_strikes(underlying=asset, client=c)
+        spot_price = float(exp_info.get("spot_price") or 0.0)
+        atm_strike = exp_info.get("atm_strike")
+        expiries = exp_info.get("expiries", [])
+        selected_expiry = "ALL"
 
-        # Evaluate CALL
-        call_contract = row.get("call")
-        if call_contract:
-            bid = call_contract.get("best_bid")
-            ask = call_contract.get("best_ask")
-            tick = float(call_contract.get("tick_size") or 0.1)
+        exp_map = {e["expiry"]: e for e in expiries if e.get("expiry") and not is_expiry_expired(e["expiry"])}
+        all_prods = get_all_products(c)
+        live_tickers = get_cached_bulk_tickers(client=c, max_age_seconds=2.0)
 
-            call_oi_reduce = bool(call_contract.get("oi_reduce_only_mode", False))
-            metrics = calculate_mm_metrics(
+        for p in all_prods:
+            sym = (p.get("symbol") or "").upper()
+            if f"-{asset}-" not in sym or "-" not in sym:
+                continue
+            exp_code = sym.rsplit("-", 1)[-1]
+            if exp_code not in exp_map:
+                continue
+
+            c_type = (p.get("contract_type") or "").lower()
+            is_call = "call" in c_type or sym.startswith("C-")
+            is_put = "put" in c_type or sym.startswith("P-")
+            if not is_call and not is_put:
+                continue
+
+            strike_val = float(p.get("strike_price") or 0) if p.get("strike_price") else None
+            if not strike_val:
+                continue
+
+            t = live_tickers.get(sym) or {}
+            quotes = t.get("quotes") or {}
+            best_bid = quotes.get("best_bid")
+            best_ask = quotes.get("best_ask")
+            bid = float(best_bid) if best_bid is not None else None
+            ask = float(best_ask) if best_ask is not None else None
+            tick = float(p.get("tick_size") or (0.1 if asset == "BTC" else 0.01))
+
+            close_val = t.get("close")
+            mark_val = t.get("mark_price")
+            vol_val = t.get("volume")
+            oi_val = t.get("oi") or t.get("oi_contracts") or t.get("oi_value") or t.get("open_interest")
+
+            ltp = float(close_val) if close_val is not None else None
+            mark_price = float(mark_val) if mark_val is not None else 0.0
+            volume = float(vol_val) if vol_val is not None else 0.0
+            oi = float(oi_val) if oi_val is not None else 0.0
+
+            oi_usd_raw = t.get("oi_value_usd")
+            if oi_usd_raw is not None:
+                try:
+                    oi_usd = float(oi_usd_raw)
+                except (ValueError, TypeError):
+                    oi_usd = oi * spot_price if spot_price else 0.0
+            else:
+                oi_usd = oi * spot_price if spot_price else 0.0
+
+            p_specs = p.get("product_specs") or {}
+            specs_ro = bool(p_specs.get("oi_reduce_only_mode") or p_specs.get("only_reduce_only_orders_allowed"))
+            oi_reduce = bool(t.get("oi_reduce_only_mode", False) or specs_ro)
+            exp_atm = exp_map[exp_code].get("atm_strike") or atm_strike
+
+            item = _evaluate_single_contract(
+                contract_sym=sym,
+                product_id=p.get("id"),
+                asset=asset,
+                opt_type="CALL" if is_call else "PUT",
+                type_badge="CE" if is_call else "PE",
+                strike_val=strike_val,
+                exp_code=exp_code,
                 bid=bid,
                 ask=ask,
-                tick_size=tick,
-                min_bid_price=min_bid,
-                min_spread_ticks=min_ticks,
-                min_net_edge_pct=min_edge,
-                oi_reduce_only_mode=call_oi_reduce
+                tick=tick,
+                ltp=ltp,
+                mark_price=mark_price,
+                volume=volume,
+                oi=oi,
+                oi_usd=oi_usd,
+                oi_reduce=oi_reduce,
+                is_atm=(strike_val == exp_atm),
+                min_bid=min_bid,
+                min_ticks=min_ticks,
+                min_edge=min_edge,
+                check_alerts=check_alerts
             )
-
-            call_sym = call_contract.get("symbol")
-            now_eval = time.time()
-            if metrics["qualified"]:
-                if call_sym not in _QUALIFIED_SINCE_MAP:
-                    _QUALIFIED_SINCE_MAP[call_sym] = now_eval
-                call_dur = now_eval - _QUALIFIED_SINCE_MAP[call_sym]
-                call_time_str = format_qual_duration(call_dur)
-            else:
-                _QUALIFIED_SINCE_MAP.pop(call_sym, None)
-                call_dur = None
-                call_time_str = "--"
-
-            item = {
-                "product_id": call_contract.get("product_id"),
-                "symbol": call_sym,
-                "underlying": asset,
-                "option_type": "CALL",
-                "type_badge": "CE",
-                "strike": strike_val,
-                "expiry": selected_expiry,
-                "tick_size": metrics["tick_size"],
-                "ltp": call_contract.get("ltp"),
-                "mark_price": call_contract.get("mark_price"),
-                "bid": metrics["bid"],
-                "ask": metrics["ask"],
-                "mid_price": metrics["mid_price"],
-                "spread": metrics["spread"],
-                "spread_ticks": metrics["spread_ticks"],
-                "net_edge": metrics["net_edge"],
-                "net_edge_pct": metrics["net_edge_pct"],
-                "volume": call_contract.get("volume", 0.0),
-                "open_interest": call_contract.get("open_interest", 0.0),
-                "open_interest_usd": call_contract.get("open_interest_usd") or (call_contract.get("open_interest", 0.0) * spot_price),
-                "oi_reduce_only_mode": call_oi_reduce,
-                "qualified": metrics["qualified"],
-                "qual_duration_sec": call_dur,
-                "qual_time_str": call_time_str,
-                "reasons_failed": metrics["reasons_failed"],
-                "is_atm": (strike_val == atm_strike)
-            }
             all_evaluated.append(item)
-            if metrics["qualified"]:
+            if item["qualified"]:
                 qualified_strikes.append(item)
-                if check_alerts:
-                    check_strike_qual_alert(item, call_dur)
-            else:
-                if check_alerts:
-                    reset_strike_alert(call_sym)
+    else:
+        chain_data = get_option_chain_data(underlying=asset, expiry=expiry, client=c)
 
-        # Evaluate PUT
-        put_contract = row.get("put")
-        if put_contract:
-            bid = put_contract.get("best_bid")
-            ask = put_contract.get("best_ask")
-            tick = float(put_contract.get("tick_size") or 0.1)
+        selected_expiry = chain_data.get("selected_expiry")
+        spot_price = float(chain_data.get("spot_price") or 0.0)
+        atm_strike = chain_data.get("atm_strike")
+        expiries = chain_data.get("expiries", [])
+        raw_rows = chain_data.get("chain", [])
 
-            put_oi_reduce = bool(put_contract.get("oi_reduce_only_mode", False))
-            metrics = calculate_mm_metrics(
-                bid=bid,
-                ask=ask,
-                tick_size=tick,
-                min_bid_price=min_bid,
-                min_spread_ticks=min_ticks,
-                min_net_edge_pct=min_edge,
-                oi_reduce_only_mode=put_oi_reduce
-            )
-
-            put_sym = put_contract.get("symbol")
-            now_eval = time.time()
-            if metrics["qualified"]:
-                if put_sym not in _QUALIFIED_SINCE_MAP:
-                    _QUALIFIED_SINCE_MAP[put_sym] = now_eval
-                put_dur = now_eval - _QUALIFIED_SINCE_MAP[put_sym]
-                put_time_str = format_qual_duration(put_dur)
-            else:
-                _QUALIFIED_SINCE_MAP.pop(put_sym, None)
-                put_dur = None
-                put_time_str = "--"
-
-            item = {
-                "product_id": put_contract.get("product_id"),
-                "symbol": put_sym,
-                "underlying": asset,
-                "option_type": "PUT",
-                "type_badge": "PE",
-                "strike": strike_val,
-                "expiry": selected_expiry,
-                "tick_size": metrics["tick_size"],
-                "ltp": put_contract.get("ltp"),
-                "mark_price": put_contract.get("mark_price"),
-                "bid": metrics["bid"],
-                "ask": metrics["ask"],
-                "mid_price": metrics["mid_price"],
-                "spread": metrics["spread"],
-                "spread_ticks": metrics["spread_ticks"],
-                "net_edge": metrics["net_edge"],
-                "net_edge_pct": metrics["net_edge_pct"],
-                "volume": put_contract.get("volume", 0.0),
-                "open_interest": put_contract.get("open_interest", 0.0),
-                "open_interest_usd": put_contract.get("open_interest_usd") or (put_contract.get("open_interest", 0.0) * spot_price),
-                "oi_reduce_only_mode": put_oi_reduce,
-                "qualified": metrics["qualified"],
-                "qual_duration_sec": put_dur,
-                "qual_time_str": put_time_str,
-                "reasons_failed": metrics["reasons_failed"],
-                "is_atm": (strike_val == atm_strike)
-            }
-            all_evaluated.append(item)
-            if metrics["qualified"]:
-                qualified_strikes.append(item)
-                if check_alerts:
-                    check_strike_qual_alert(item, put_dur)
-            else:
-                if check_alerts:
-                    reset_strike_alert(put_sym)
+        for row in raw_rows:
+            strike_val = row.get("strike")
+            for opt_key, opt_type, badge in (("call", "CALL", "CE"), ("put", "PUT", "PE")):
+                contract = row.get(opt_key)
+                if not contract:
+                    continue
+                oi_val = contract.get("open_interest", 0.0)
+                item = _evaluate_single_contract(
+                    contract_sym=contract.get("symbol"),
+                    product_id=contract.get("product_id"),
+                    asset=asset,
+                    opt_type=opt_type,
+                    type_badge=badge,
+                    strike_val=strike_val,
+                    exp_code=selected_expiry,
+                    bid=contract.get("best_bid"),
+                    ask=contract.get("best_ask"),
+                    tick=float(contract.get("tick_size") or 0.1),
+                    ltp=contract.get("ltp"),
+                    mark_price=contract.get("mark_price"),
+                    volume=contract.get("volume", 0.0),
+                    oi=oi_val,
+                    oi_usd=contract.get("open_interest_usd") or (oi_val * spot_price),
+                    oi_reduce=bool(contract.get("oi_reduce_only_mode", False)),
+                    is_atm=(strike_val == atm_strike),
+                    min_bid=min_bid,
+                    min_ticks=min_ticks,
+                    min_edge=min_edge,
+                    check_alerts=check_alerts
+                )
+                all_evaluated.append(item)
+                if item["qualified"]:
+                    qualified_strikes.append(item)
 
     # Sort qualified strikes: oldest qualified first (longest qual_duration_sec at top),
     # newly qualified strikes placed at the bottom!
