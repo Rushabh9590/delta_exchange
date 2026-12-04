@@ -1134,24 +1134,29 @@ def get_market_making_strikes():
         client = get_client(require_auth=False)
 
         if underlying == "ALL":
-            btc_data = evaluate_mm_strikes(
-                underlying="BTC",
-                expiry=expiry,
-                min_bid_price=min_bid,
-                min_spread_ticks=min_ticks,
-                min_net_edge_pct=min_edge,
-                client=client,
-                check_alerts=False
-            )
-            eth_data = evaluate_mm_strikes(
-                underlying="ETH",
-                expiry=expiry,
-                min_bid_price=min_bid,
-                min_spread_ticks=min_ticks,
-                min_net_edge_pct=min_edge,
-                client=client,
-                check_alerts=False
-            )
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                fut_btc = executor.submit(
+                    evaluate_mm_strikes,
+                    underlying="BTC",
+                    expiry=expiry,
+                    min_bid_price=min_bid,
+                    min_spread_ticks=min_ticks,
+                    min_net_edge_pct=min_edge,
+                    client=client,
+                    check_alerts=False
+                )
+                fut_eth = executor.submit(
+                    evaluate_mm_strikes,
+                    underlying="ETH",
+                    expiry=expiry,
+                    min_bid_price=min_bid,
+                    min_spread_ticks=min_ticks,
+                    min_net_edge_pct=min_edge,
+                    client=client,
+                    check_alerts=False
+                )
+                btc_data = fut_btc.result()
+                eth_data = fut_eth.result()
 
             all_strikes = (btc_data.get("all_strikes") or []) + (eth_data.get("all_strikes") or [])
             qualified_strikes = (btc_data.get("qualified_strikes") or []) + (eth_data.get("qualified_strikes") or [])

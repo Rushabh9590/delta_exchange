@@ -970,19 +970,6 @@
             <input type="number" step="5" min="0" id="mmInpMinEdge" class="mm-filter-input" placeholder="50.0"
               value="50.0" oninput="onMmCriteriaChange()" />
           </div>
-
-          <div style="margin-left: auto; display: flex; align-items: center; gap: 16px;">
-            <label class="mm-toggle-label">
-              <input type="checkbox" id="mmChkOnlyQual" class="mm-toggle-checkbox"
-                onchange="toggleMmOnlyQualified(this.checked)" checked />
-              <span>Show Only Qualified</span>
-            </label>
-
-            <div class="mm-ws-status-badge" title="Real-time Delta Exchange WebSocket tick-by-tick stream">
-              <span class="spot-pulse-dot"></span>
-              <span id="mmWsStatusText">Live WebSocket Ticks</span>
-            </div>
-          </div>
         </div>
 
         <!-- Summary Metric Statistics Grid -->
@@ -1854,12 +1841,12 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Modular Scripts Execution in Dependency Order -->
-  <script src="/static/js/api.js?v=3.6.0"></script>
+  <script src="/static/js/api.js?v=3.8.1"></script>
   <script src="/static/js/positions.js?v=3.6.0"></script>
   <script src="/static/js/multileg.js?v=3.4.1"></script>
   <script src="/static/js/option_order_modal.js?v=3.7.0"></script>
   <script src="/static/js/optionchain.js?v=3.7.0"></script>
-  <script src="/static/js/mm_strikes.js?v=3.8.0"></script>
+  <script src="/static/js/mm_strikes.js?v=3.9.0"></script>
   <script src="/static/js/app.js?v=3.6.0"></script>
 </body>
 

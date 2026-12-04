@@ -25,22 +25,13 @@ async function initMarketMakingModule() {
     const savedBid = localStorage.getItem('mm_filter_min_bid');
     const savedTicks = localStorage.getItem('mm_filter_min_ticks');
     const savedEdge = localStorage.getItem('mm_filter_min_edge');
-    const savedOnlyQual = localStorage.getItem('mm_filter_only_qual');
     const savedUnderlying = localStorage.getItem('mm_filter_underlying');
 
     if (savedUnderlying && ['ALL', 'BTC', 'ETH'].includes(savedUnderlying.toUpperCase())) {
       mmCurrentUnderlying = savedUnderlying.toUpperCase();
     }
 
-    if (savedOnlyQual !== null) {
-      mmOnlyQualified = (savedOnlyQual === 'true');
-      const chk = document.getElementById('mmChkOnlyQual');
-      if (chk) chk.checked = mmOnlyQualified;
-    } else {
-      const chk = document.getElementById('mmChkOnlyQual');
-      if (chk) chk.checked = true;
-      mmOnlyQualified = true;
-    }
+    mmOnlyQualified = true;
 
     if (savedBid !== null) {
       const inp = document.getElementById('mmInpMinBid');
@@ -60,17 +51,17 @@ async function initMarketMakingModule() {
     const res = await ApiService.getMarketMakingConfig();
     if (res && res.success && res.config) {
       const cfg = res.config;
-      if (cfg.min_bid_price !== undefined) {
+      if (cfg.min_bid_price !== undefined && localStorage.getItem('mm_filter_min_bid') === null) {
         const inp = document.getElementById('mmInpMinBid');
-        if (inp && !inp.value) inp.value = cfg.min_bid_price;
+        if (inp && inp.value === '') inp.value = cfg.min_bid_price;
       }
-      if (cfg.min_spread_ticks !== undefined) {
+      if (cfg.min_spread_ticks !== undefined && localStorage.getItem('mm_filter_min_ticks') === null) {
         const inp = document.getElementById('mmInpMinTicks');
-        if (inp && !inp.value) inp.value = cfg.min_spread_ticks;
+        if (inp && inp.value === '') inp.value = cfg.min_spread_ticks;
       }
-      if (cfg.min_net_edge_pct !== undefined) {
+      if (cfg.min_net_edge_pct !== undefined && localStorage.getItem('mm_filter_min_edge') === null) {
         const inp = document.getElementById('mmInpMinEdge');
-        if (inp && !inp.value) inp.value = cfg.min_net_edge_pct;
+        if (inp && inp.value === '') inp.value = cfg.min_net_edge_pct;
       }
       if (cfg.underlying && !mmCurrentUnderlying) {
         mmCurrentUnderlying = cfg.underlying;
@@ -135,9 +126,13 @@ async function loadMarketMakingStrikes(underlying = null, expiry = null, isBackg
     mmSelectedExpiry = 'ALL';
   }
 
-  const minBid = document.getElementById('mmInpMinBid')?.value;
-  const minTicks = document.getElementById('mmInpMinTicks')?.value;
-  const minEdge = document.getElementById('mmInpMinEdge')?.value;
+  const rawBid = (document.getElementById('mmInpMinBid')?.value ?? '').trim();
+  const rawTicks = (document.getElementById('mmInpMinTicks')?.value ?? '').trim();
+  const rawEdge = (document.getElementById('mmInpMinEdge')?.value ?? '').trim();
+
+  const minBid = rawBid === '' ? '0' : rawBid;
+  const minTicks = rawTicks === '' ? '0' : rawTicks;
+  const minEdge = rawEdge === '' ? '-999999' : rawEdge;
 
   // Visual button states
   document.querySelectorAll('.mm-asset-btn').forEach(btn => {
@@ -261,18 +256,57 @@ function renderMarketMakingView(data, isBackground = false) {
 }
 
 /**
- * Returns user criteria thresholds from input elements
+ * Returns user criteria thresholds from input elements (empty input = null / no filter)
  */
 function getActiveMmCriteria() {
-  const minBidVal = parseFloat(document.getElementById('mmInpMinBid')?.value);
-  const minTicksVal = parseFloat(document.getElementById('mmInpMinTicks')?.value);
-  const minEdgeVal = parseFloat(document.getElementById('mmInpMinEdge')?.value);
+  const rawBid = (document.getElementById('mmInpMinBid')?.value ?? '').trim();
+  const rawTicks = (document.getElementById('mmInpMinTicks')?.value ?? '').trim();
+  const rawEdge = (document.getElementById('mmInpMinEdge')?.value ?? '').trim();
+
+  const minBidVal = rawBid === '' ? null : parseFloat(rawBid);
+  const minTicksVal = rawTicks === '' ? null : parseFloat(rawTicks);
+  const minEdgeVal = rawEdge === '' ? null : parseFloat(rawEdge);
 
   return {
-    min_bid_price: !isNaN(minBidVal) ? minBidVal : 0.3,
-    min_spread_ticks: !isNaN(minTicksVal) ? minTicksVal : 5.0,
-    min_net_edge_pct: !isNaN(minEdgeVal) ? minEdgeVal : 50.0
+    min_bid_price: (minBidVal !== null && !isNaN(minBidVal)) ? minBidVal : null,
+    min_spread_ticks: (minTicksVal !== null && !isNaN(minTicksVal)) ? minTicksVal : null,
+    min_net_edge_pct: (minEdgeVal !== null && !isNaN(minEdgeVal)) ? minEdgeVal : null
   };
+}
+
+/**
+ * Evaluates a single strike item against the active filter criteria
+ */
+function evaluateMmItemCriteria(item, criteria) {
+  const isEth = (item.underlying === 'ETH') || (item.symbol && item.symbol.includes('ETH'));
+  const tick = item.tick_size ? item.tick_size : (isEth ? 0.01 : 0.1);
+  const bid = item.bid || 0;
+  const ask = item.ask || 0;
+
+  if (bid > 0 && ask > 0 && ask >= bid) {
+    item.spread = ask - bid;
+    item.mid_price = (bid + ask) / 2.0;
+    item.net_edge = item.spread - (2.0 * tick);
+    item.net_edge_pct = item.mid_price > 0 ? (item.net_edge / item.mid_price * 100.0) : 0.0;
+    item.spread_ticks = tick > 0 ? (item.spread / tick) : 0.0;
+
+    const reasons = [];
+    if (item.oi_reduce_only_mode) reasons.push("Delta Exchange Max OI Breached (Reduce-Only Mode)");
+    if (criteria.min_bid_price !== null && bid < criteria.min_bid_price) reasons.push(`Bid ${bid.toFixed(2)} < ${criteria.min_bid_price}`);
+    if (criteria.min_spread_ticks !== null && item.spread_ticks < criteria.min_spread_ticks) reasons.push(`Spread Ticks < ${criteria.min_spread_ticks}`);
+    if (criteria.min_net_edge_pct !== null && item.net_edge_pct < criteria.min_net_edge_pct) reasons.push(`Net Edge % < ${criteria.min_net_edge_pct}%`);
+
+    item.qualified = (reasons.length === 0);
+    item.reasons_failed = reasons;
+  } else {
+    item.spread = 0;
+    item.mid_price = 0;
+    item.net_edge = 0;
+    item.net_edge_pct = 0;
+    item.spread_ticks = 0;
+    item.qualified = false;
+    item.reasons_failed = ['No valid bid/ask quotes'];
+  }
 }
 
 /**
@@ -318,8 +352,7 @@ function getStableQualifiedStrikes() {
  */
 function getStrikesToDisplay() {
   if (!mmLastData) return [];
-  const chk = document.getElementById('mmChkOnlyQual');
-  if (chk) mmOnlyQualified = chk.checked;
+  mmOnlyQualified = true;
 
   const all = mmLastData.all_strikes || [];
   const qual = getStableQualifiedStrikes();
@@ -965,37 +998,7 @@ function handleMmStrikesTickUpdate(data) {
   // Recalculate MM criteria in real-time
   const prevQualified = item.qualified === true;
   const criteria = getActiveMmCriteria();
-
-  // Dynamic Tick Size: ETH options = 0.01, BTC options = 0.1
-  const isEth = (item.underlying === 'ETH') || sym.includes('ETH');
-  const tick = item.tick_size ? item.tick_size : (isEth ? 0.01 : 0.1);
-  const bid = item.bid || 0;
-  const ask = item.ask || 0;
-
-  if (bid > 0 && ask > 0 && ask >= bid) {
-    item.spread = ask - bid;
-    item.mid_price = (bid + ask) / 2.0;
-    item.net_edge = item.spread - (2.0 * tick);
-    item.net_edge_pct = item.mid_price > 0 ? (item.net_edge / item.mid_price * 100.0) : 0.0;
-    item.spread_ticks = tick > 0 ? (item.spread / tick) : 0.0;
-
-    const reasons = [];
-    if (item.oi_reduce_only_mode) reasons.push("Delta Exchange Max OI Breached (Reduce-Only Mode)");
-    if (bid < criteria.min_bid_price) reasons.push(`Bid ${bid.toFixed(2)} < ${criteria.min_bid_price}`);
-    if (item.spread_ticks < criteria.min_spread_ticks) reasons.push(`Spread Ticks < ${criteria.min_spread_ticks}`);
-    if (item.net_edge_pct < criteria.min_net_edge_pct) reasons.push(`Net Edge % < ${criteria.min_net_edge_pct}%`);
-
-    item.qualified = (reasons.length === 0);
-    item.reasons_failed = reasons;
-  } else {
-    item.spread = 0;
-    item.mid_price = 0;
-    item.net_edge = 0;
-    item.net_edge_pct = 0;
-    item.spread_ticks = 0;
-    item.qualified = false;
-    item.reasons_failed = ['No valid bid/ask quotes'];
-  }
+  evaluateMmItemCriteria(item, criteria);
 
   const isNowQualified = item.qualified === true;
   const qualStatusChanged = (prevQualified !== isNowQualified);
@@ -1039,11 +1042,7 @@ function handleMmStrikesTickUpdate(data) {
   const elDrawerBadge = document.getElementById('drawerMmBadge');
   if (elDrawerBadge) elDrawerBadge.textContent = `${qualCount} Opps`;
 
-  // Sync checkbox state
-  const chk = document.getElementById('mmChkOnlyQual');
-  if (chk) {
-    mmOnlyQualified = chk.checked;
-  }
+  mmOnlyQualified = true;
 
   const elRow = document.getElementById(`mmRow_${sym}`);
   const tbody = document.getElementById('mmTbody');
@@ -1116,12 +1115,12 @@ function onMmCriteriaChange() {
   clearTimeout(mmFilterDebounce);
   mmFilterDebounce = setTimeout(() => {
     try {
-      const b = document.getElementById('mmInpMinBid')?.value;
-      const t = document.getElementById('mmInpMinTicks')?.value;
-      const e = document.getElementById('mmInpMinEdge')?.value;
-      if (b !== undefined && b !== '') localStorage.setItem('mm_filter_min_bid', b);
-      if (t !== undefined && t !== '') localStorage.setItem('mm_filter_min_ticks', t);
-      if (e !== undefined && e !== '') localStorage.setItem('mm_filter_min_edge', e);
+      const b = document.getElementById('mmInpMinBid')?.value ?? '';
+      const t = document.getElementById('mmInpMinTicks')?.value ?? '';
+      const e = document.getElementById('mmInpMinEdge')?.value ?? '';
+      localStorage.setItem('mm_filter_min_bid', b);
+      localStorage.setItem('mm_filter_min_ticks', t);
+      localStorage.setItem('mm_filter_min_edge', e);
     } catch (err) { }
 
     if (!mmLastData || !mmLastData.all_strikes) {
@@ -1132,35 +1131,7 @@ function onMmCriteriaChange() {
     // Instantly re-evaluate all strikes in memory with new criteria
     const criteria = getActiveMmCriteria();
     mmLastData.all_strikes.forEach(item => {
-      const isEth = (item.underlying === 'ETH') || (item.symbol && item.symbol.includes('ETH'));
-      const tick = item.tick_size ? item.tick_size : (isEth ? 0.01 : 0.1);
-      const bid = item.bid || 0;
-      const ask = item.ask || 0;
-
-      if (bid > 0 && ask > 0 && ask >= bid) {
-        item.spread = ask - bid;
-        item.mid_price = (bid + ask) / 2.0;
-        item.net_edge = item.spread - (2.0 * tick);
-        item.net_edge_pct = item.mid_price > 0 ? (item.net_edge / item.mid_price * 100.0) : 0.0;
-        item.spread_ticks = tick > 0 ? (item.spread / tick) : 0.0;
-
-        const reasons = [];
-        if (item.oi_reduce_only_mode) reasons.push("Delta Exchange Max OI Breached (Reduce-Only Mode)");
-        if (bid < criteria.min_bid_price) reasons.push(`Bid ${bid.toFixed(2)} < ${criteria.min_bid_price}`);
-        if (item.spread_ticks < criteria.min_spread_ticks) reasons.push(`Spread Ticks < ${criteria.min_spread_ticks}`);
-        if (item.net_edge_pct < criteria.min_net_edge_pct) reasons.push(`Net Edge % < ${criteria.min_net_edge_pct}%`);
-
-        item.qualified = (reasons.length === 0);
-        item.reasons_failed = reasons;
-      } else {
-        item.spread = 0;
-        item.mid_price = 0;
-        item.net_edge = 0;
-        item.net_edge_pct = 0;
-        item.spread_ticks = 0;
-        item.qualified = false;
-        item.reasons_failed = ['No valid bid/ask quotes'];
-      }
+      evaluateMmItemCriteria(item, criteria);
     });
 
     mmLastData.qualified_strikes = getStableQualifiedStrikes();

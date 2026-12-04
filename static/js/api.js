@@ -5,21 +5,25 @@
  * ==============================================================================
  */
 
-// Automatically attach credentials (e.g. Cloudflare Access CF_Authorization cookies) and a 10s timeout to prevent hanging fetches during tab sleep
+// Automatically attach credentials (e.g. Cloudflare Access CF_Authorization cookies) and a timeout to prevent hanging fetches during tab sleep
 (function() {
   const _origFetch = window.fetch;
   window.fetch = function(input, init = {}) {
     const opts = { ...init };
+    const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+    const customTimeout = opts.timeoutMs;
+    delete opts.timeoutMs;
+    const timeoutMs = customTimeout || (urlStr.includes('/api/mm/strikes') || urlStr.includes('/api/options/chain') ? 25000 : 10000);
     if (!opts.credentials) {
       opts.credentials = 'include';
     }
-    // Attach default 10s timeout if no custom signal is provided
+    // Attach default timeout if no custom signal is provided
     if (!opts.signal && typeof AbortController !== 'undefined') {
       const controller = new AbortController();
       opts.signal = controller.signal;
       const timeoutId = setTimeout(() => {
-        controller.abort(new Error('Request timed out after 10s'));
-      }, 10000);
+        controller.abort(new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s`));
+      }, timeoutMs);
       return _origFetch.call(this, input, opts).finally(() => {
         clearTimeout(timeoutId);
       });
