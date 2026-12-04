@@ -1131,6 +1131,8 @@ def get_market_making_strikes():
         min_ticks = _parse_float(request.args.get("min_ticks"))
         min_edge = _parse_float(request.args.get("min_edge"))
         min_oi_value = _parse_float(request.args.get("min_oi_value"), 0.0)
+        min_oi_btc = _parse_float(request.args.get("min_oi_btc"), min_oi_value)
+        min_oi_eth = _parse_float(request.args.get("min_oi_eth"), min_oi_value)
 
         client = get_client(require_auth=False)
 
@@ -1145,7 +1147,7 @@ def get_market_making_strikes():
                     min_net_edge_pct=min_edge,
                     client=client,
                     check_alerts=False,
-                    min_oi_value=min_oi_value
+                    min_oi_value=min_oi_btc
                 )
                 fut_eth = executor.submit(
                     evaluate_mm_strikes,
@@ -1156,7 +1158,7 @@ def get_market_making_strikes():
                     min_net_edge_pct=min_edge,
                     client=client,
                     check_alerts=False,
-                    min_oi_value=min_oi_value
+                    min_oi_value=min_oi_eth
                 )
                 btc_data = fut_btc.result()
                 eth_data = fut_eth.result()
@@ -1211,6 +1213,7 @@ def get_market_making_strikes():
             }
             return jsonify(data)
 
+        single_min_oi = min_oi_btc if underlying == "BTC" else min_oi_eth
         data = evaluate_mm_strikes(
             underlying=underlying,
             expiry=expiry,
@@ -1219,7 +1222,7 @@ def get_market_making_strikes():
             min_net_edge_pct=min_edge,
             client=client,
             check_alerts=False,
-            min_oi_value=min_oi_value
+            min_oi_value=single_min_oi
         )
         return jsonify(data)
     except Exception as e:

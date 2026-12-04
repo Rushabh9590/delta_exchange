@@ -972,8 +972,14 @@
           </div>
 
           <div class="mm-filter-group">
-            <span class="mm-filter-label">Min OI Value:</span>
-            <input type="number" step="0.5" min="0" id="mmInpMinOiValue" class="mm-filter-input" placeholder="0"
+            <span class="mm-filter-label">BTC Min OI:</span>
+            <input type="number" step="1" min="0" id="mmInpMinOiBtc" class="mm-filter-input" placeholder="0"
+              value="" oninput="onMmCriteriaChange()" />
+          </div>
+
+          <div class="mm-filter-group">
+            <span class="mm-filter-label">ETH Min OI:</span>
+            <input type="number" step="1" min="0" id="mmInpMinOiEth" class="mm-filter-input" placeholder="0"
               value="" oninput="onMmCriteriaChange()" />
           </div>
         </div>
@@ -1911,12 +1917,12 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Modular Scripts Execution in Dependency Order -->
-  <script src="/static/js/api.js?v=4.2.0"></script>
+  <script src="/static/js/api.js?v=4.3.0"></script>
   <script src="/static/js/positions.js?v=3.6.0"></script>
   <script src="/static/js/multileg.js?v=3.4.1"></script>
   <script src="/static/js/option_order_modal.js?v=3.7.0"></script>
   <script src="/static/js/optionchain.js?v=3.7.0"></script>
-  <script src="/static/js/mm_strikes.js?v=4.2.2"></script>
+  <script src="/static/js/mm_strikes.js?v=4.3.0"></script>
   <script src="/static/js/app.js?v=3.6.0"></script>
 </body>
 

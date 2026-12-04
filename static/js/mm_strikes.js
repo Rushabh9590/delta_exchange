@@ -25,7 +25,8 @@ async function initMarketMakingModule() {
     const savedBid = localStorage.getItem('mm_filter_min_bid');
     const savedTicks = localStorage.getItem('mm_filter_min_ticks');
     const savedEdge = localStorage.getItem('mm_filter_min_edge');
-    const savedOiVal = localStorage.getItem('mm_filter_min_oi_value');
+    const savedOiBtc = localStorage.getItem('mm_filter_min_oi_btc');
+    const savedOiEth = localStorage.getItem('mm_filter_min_oi_eth');
     const savedUnderlying = localStorage.getItem('mm_filter_underlying');
 
     if (savedUnderlying && ['ALL', 'BTC', 'ETH'].includes(savedUnderlying.toUpperCase())) {
@@ -46,9 +47,13 @@ async function initMarketMakingModule() {
       const inp = document.getElementById('mmInpMinEdge');
       if (inp) inp.value = savedEdge;
     }
-    if (savedOiVal !== null) {
-      const inp = document.getElementById('mmInpMinOiValue');
-      if (inp) inp.value = savedOiVal;
+    if (savedOiBtc !== null) {
+      const inp = document.getElementById('mmInpMinOiBtc');
+      if (inp) inp.value = savedOiBtc;
+    }
+    if (savedOiEth !== null) {
+      const inp = document.getElementById('mmInpMinOiEth');
+      if (inp) inp.value = savedOiEth;
     }
   } catch (e) { }
 
@@ -134,12 +139,14 @@ async function loadMarketMakingStrikes(underlying = null, expiry = null, isBackg
   const rawBid = (document.getElementById('mmInpMinBid')?.value ?? '').trim();
   const rawTicks = (document.getElementById('mmInpMinTicks')?.value ?? '').trim();
   const rawEdge = (document.getElementById('mmInpMinEdge')?.value ?? '').trim();
-  const rawOiVal = (document.getElementById('mmInpMinOiValue')?.value ?? '').trim();
+  const rawOiBtc = (document.getElementById('mmInpMinOiBtc')?.value ?? '').trim();
+  const rawOiEth = (document.getElementById('mmInpMinOiEth')?.value ?? '').trim();
 
   const minBid = rawBid === '' ? '0' : rawBid;
   const minTicks = rawTicks === '' ? '0' : rawTicks;
   const minEdge = rawEdge === '' ? '-999999' : rawEdge;
-  const minOiValue = rawOiVal === '' ? '0' : rawOiVal;
+  const minOiBtc = rawOiBtc === '' ? '0' : rawOiBtc;
+  const minOiEth = rawOiEth === '' ? '0' : rawOiEth;
 
   // Visual button states
   document.querySelectorAll('.mm-asset-btn').forEach(btn => {
@@ -159,7 +166,8 @@ async function loadMarketMakingStrikes(underlying = null, expiry = null, isBackg
       min_bid: minBid,
       min_ticks: minTicks,
       min_edge: minEdge,
-      min_oi_value: minOiValue
+      min_oi_btc: minOiBtc,
+      min_oi_eth: minOiEth
     });
 
     if (data && data.success) {
@@ -270,18 +278,21 @@ function getActiveMmCriteria() {
   const rawBid = (document.getElementById('mmInpMinBid')?.value ?? '').trim();
   const rawTicks = (document.getElementById('mmInpMinTicks')?.value ?? '').trim();
   const rawEdge = (document.getElementById('mmInpMinEdge')?.value ?? '').trim();
-  const rawOiVal = (document.getElementById('mmInpMinOiValue')?.value ?? '').trim();
+  const rawOiBtc = (document.getElementById('mmInpMinOiBtc')?.value ?? '').trim();
+  const rawOiEth = (document.getElementById('mmInpMinOiEth')?.value ?? '').trim();
 
   const minBidVal = rawBid === '' ? null : parseFloat(rawBid);
   const minTicksVal = rawTicks === '' ? null : parseFloat(rawTicks);
   const minEdgeVal = rawEdge === '' ? null : parseFloat(rawEdge);
-  const minOiVal = rawOiVal === '' ? null : parseFloat(rawOiVal);
+  const minOiBtcVal = rawOiBtc === '' ? null : parseFloat(rawOiBtc);
+  const minOiEthVal = rawOiEth === '' ? null : parseFloat(rawOiEth);
 
   return {
     min_bid_price: (minBidVal !== null && !isNaN(minBidVal)) ? minBidVal : null,
     min_spread_ticks: (minTicksVal !== null && !isNaN(minTicksVal)) ? minTicksVal : null,
     min_net_edge_pct: (minEdgeVal !== null && !isNaN(minEdgeVal)) ? minEdgeVal : null,
-    min_oi_value: (minOiVal !== null && !isNaN(minOiVal)) ? minOiVal : null
+    min_oi_btc: (minOiBtcVal !== null && !isNaN(minOiBtcVal)) ? minOiBtcVal : null,
+    min_oi_eth: (minOiEthVal !== null && !isNaN(minOiEthVal)) ? minOiEthVal : null
   };
 }
 
@@ -294,6 +305,7 @@ function evaluateMmItemCriteria(item, criteria) {
   const bid = item.bid || 0;
   const ask = item.ask || 0;
   const oiVal = Number(item.open_interest !== undefined ? item.open_interest : (item.oi_value || 0)) || 0;
+  const minOiThreshold = isEth ? criteria.min_oi_eth : criteria.min_oi_btc;
 
   if (bid > 0 && ask > 0 && ask >= bid) {
     item.spread = ask - bid;
@@ -307,7 +319,7 @@ function evaluateMmItemCriteria(item, criteria) {
     if (criteria.min_bid_price !== null && bid < criteria.min_bid_price) reasons.push(`Bid ${bid.toFixed(2)} < ${criteria.min_bid_price}`);
     if (criteria.min_spread_ticks !== null && item.spread_ticks < criteria.min_spread_ticks) reasons.push(`Spread Ticks < ${criteria.min_spread_ticks}`);
     if (criteria.min_net_edge_pct !== null && item.net_edge_pct < criteria.min_net_edge_pct) reasons.push(`Net Edge % < ${criteria.min_net_edge_pct}%`);
-    if (criteria.min_oi_value !== null && criteria.min_oi_value > 0 && oiVal < criteria.min_oi_value) reasons.push(`OI Value ${oiVal.toFixed(2)} < ${criteria.min_oi_value}`);
+    if (minOiThreshold !== null && minOiThreshold > 0 && oiVal < minOiThreshold) reasons.push(`${isEth ? 'ETH' : 'BTC'} OI ${oiVal.toFixed(2)} < ${minOiThreshold}`);
 
     item.qualified = (reasons.length === 0);
     item.reasons_failed = reasons;
@@ -1140,11 +1152,13 @@ function onMmCriteriaChange() {
       const b = document.getElementById('mmInpMinBid')?.value ?? '';
       const t = document.getElementById('mmInpMinTicks')?.value ?? '';
       const e = document.getElementById('mmInpMinEdge')?.value ?? '';
-      const o = document.getElementById('mmInpMinOiValue')?.value ?? '';
+      const oBtc = document.getElementById('mmInpMinOiBtc')?.value ?? '';
+      const oEth = document.getElementById('mmInpMinOiEth')?.value ?? '';
       localStorage.setItem('mm_filter_min_bid', b);
       localStorage.setItem('mm_filter_min_ticks', t);
       localStorage.setItem('mm_filter_min_edge', e);
-      localStorage.setItem('mm_filter_min_oi_value', o);
+      localStorage.setItem('mm_filter_min_oi_btc', oBtc);
+      localStorage.setItem('mm_filter_min_oi_eth', oEth);
     } catch (err) { }
 
     if (!mmLastData || !mmLastData.all_strikes) {
