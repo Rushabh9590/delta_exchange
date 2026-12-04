@@ -231,7 +231,9 @@ def calculate_mm_metrics(
     min_bid_price: float = 0.3,
     min_spread_ticks: float = 5.0,
     min_net_edge_pct: float = 50.0,
-    oi_reduce_only_mode: bool = False
+    oi_reduce_only_mode: bool = False,
+    oi_value: float = 0.0,
+    min_oi_value: float = 0.0
 ) -> dict:
     """
     Computes exact market making metrics for a strike/option quote per document specifications:
@@ -277,6 +279,8 @@ def calculate_mm_metrics(
         reasons.append(f"Spread Ticks {spread_ticks:.1f} < {min_spread_ticks}")
     if net_edge_pct < min_net_edge_pct:
         reasons.append(f"Net Edge % {net_edge_pct:.1f}% < {min_net_edge_pct}%")
+    if min_oi_value is not None and min_oi_value > 0 and (oi_value or 0.0) < min_oi_value:
+        reasons.append(f"OI Value {oi_value or 0.0:.3f} < {min_oi_value}")
 
     qualified = (len(reasons) == 0)
 
@@ -316,7 +320,8 @@ def _evaluate_single_contract(
     min_bid: float,
     min_ticks: float,
     min_edge: float,
-    check_alerts: bool
+    check_alerts: bool,
+    min_oi_value: float = 0.0
 ) -> dict:
     """Evaluates a single option contract and tracks its qualification duration & alerts."""
     metrics = calculate_mm_metrics(
@@ -326,7 +331,9 @@ def _evaluate_single_contract(
         min_bid_price=min_bid,
         min_spread_ticks=min_ticks,
         min_net_edge_pct=min_edge,
-        oi_reduce_only_mode=oi_reduce
+        oi_reduce_only_mode=oi_reduce,
+        oi_value=oi,
+        min_oi_value=min_oi_value
     )
 
     now_eval = time.time()
@@ -360,6 +367,7 @@ def _evaluate_single_contract(
         "net_edge_pct": metrics["net_edge_pct"],
         "volume": volume,
         "open_interest": oi,
+        "oi_value": oi,
         "open_interest_usd": oi_usd,
         "oi_reduce_only_mode": oi_reduce,
         "qualified": metrics["qualified"],
@@ -386,7 +394,8 @@ def evaluate_mm_strikes(
     min_spread_ticks: float = None,
     min_net_edge_pct: float = None,
     client = None,
-    check_alerts: bool = True
+    check_alerts: bool = True,
+    min_oi_value: float = 0.0
 ) -> dict:
     """
     Scans live Delta Exchange option chain contracts, computes Market Making metrics,
@@ -513,7 +522,8 @@ def evaluate_mm_strikes(
                 min_bid=min_bid,
                 min_ticks=min_ticks,
                 min_edge=min_edge,
-                check_alerts=check_alerts
+                check_alerts=check_alerts,
+                min_oi_value=min_oi_value
             )
             all_evaluated.append(item)
             if item["qualified"]:
@@ -555,7 +565,8 @@ def evaluate_mm_strikes(
                     min_bid=min_bid,
                     min_ticks=min_ticks,
                     min_edge=min_edge,
-                    check_alerts=check_alerts
+                    check_alerts=check_alerts,
+                    min_oi_value=min_oi_value
                 )
                 all_evaluated.append(item)
                 if item["qualified"]:

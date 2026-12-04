@@ -324,6 +324,7 @@ const ApiService = {
     if (params.min_bid !== undefined && params.min_bid !== '') q.set('min_bid', params.min_bid);
     if (params.min_ticks !== undefined && params.min_ticks !== '') q.set('min_ticks', params.min_ticks);
     if (params.min_edge !== undefined && params.min_edge !== '') q.set('min_edge', params.min_edge);
+    if (params.min_oi_value !== undefined && params.min_oi_value !== '') q.set('min_oi_value', params.min_oi_value);
     const res = await fetch(`/api/mm/strikes?${q.toString()}`);
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;

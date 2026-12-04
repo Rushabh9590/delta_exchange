@@ -1130,6 +1130,7 @@ def get_market_making_strikes():
         min_bid = _parse_float(request.args.get("min_bid"))
         min_ticks = _parse_float(request.args.get("min_ticks"))
         min_edge = _parse_float(request.args.get("min_edge"))
+        min_oi_value = _parse_float(request.args.get("min_oi_value"), 0.0)
 
         client = get_client(require_auth=False)
 
@@ -1143,7 +1144,8 @@ def get_market_making_strikes():
                     min_spread_ticks=min_ticks,
                     min_net_edge_pct=min_edge,
                     client=client,
-                    check_alerts=False
+                    check_alerts=False,
+                    min_oi_value=min_oi_value
                 )
                 fut_eth = executor.submit(
                     evaluate_mm_strikes,
@@ -1153,7 +1155,8 @@ def get_market_making_strikes():
                     min_spread_ticks=min_ticks,
                     min_net_edge_pct=min_edge,
                     client=client,
-                    check_alerts=False
+                    check_alerts=False,
+                    min_oi_value=min_oi_value
                 )
                 btc_data = fut_btc.result()
                 eth_data = fut_eth.result()
@@ -1215,7 +1218,8 @@ def get_market_making_strikes():
             min_spread_ticks=min_ticks,
             min_net_edge_pct=min_edge,
             client=client,
-            check_alerts=False
+            check_alerts=False,
+            min_oi_value=min_oi_value
         )
         return jsonify(data)
     except Exception as e:

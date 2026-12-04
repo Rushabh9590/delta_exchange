@@ -325,10 +325,16 @@
   max-width: 78px;
 }
 
+.mm-table .col-oival {
+  width: 78px;
+  min-width: 78px;
+  max-width: 78px;
+}
+
 .mm-table .col-oi {
-  width: 100px;
-  min-width: 100px;
-  max-width: 100px;
+  width: 115px;
+  min-width: 115px;
+  max-width: 115px;
 }
 
 .mm-table .col-edgepct {

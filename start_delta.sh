@@ -1,11 +1,9 @@
+
 #!/bin/bash
 set -Eeuo pipefail
 
-# Automatically detect current Linux user and home directory
 CURRENT_USER="$(whoami)"
 HOME_DIR="$HOME"
-
-# Application directory (no hardcoded username)
 APP_DIR="${APP_DIR:-$HOME_DIR/delta_exchange}"
 LOG_DIR="$APP_DIR/logs"
 
@@ -15,117 +13,129 @@ STARTUP_LOG="$LOG_DIR/startup.log"
 LATEST_URL="$LOG_DIR/latest_tunnel_url.txt"
 URL_HISTORY="$LOG_DIR/tunnel_urls.log"
 
-# Create log directory
+PORT=5000
+APP_URL="http://127.0.0.1:${PORT}/"
+
 mkdir -p "$LOG_DIR"
 
 log() {
     echo "[$(date '+%F %T')] $*" | tee -a "$STARTUP_LOG"
 }
 
-log "Starting application for user: $CURRENT_USER"
+http_healthy() {
+    curl -fsS --max-time 3 "$APP_URL" >/dev/null 2>&1
+}
+
+log "Starting application for: $CURRENT_USER"
 log "Home directory: $HOME_DIR"
 log "Application directory: $APP_DIR"
 
-# Check prerequisites
-for cmd in tmux cloudflared ss; do
-    if ! command -v "$cmd" >/dev/null 2>&1; then
-        echo "ERROR: $cmd is not installed or not in PATH" >&2
+for cmd in tmux cloudflared curl ss; do
+    command -v "$cmd" >/dev/null 2>&1 || {
+        log "ERROR: $cmd is missing"
         exit 1
-    fi
+    }
 done
 
-# Check application files
-if [[ ! -f "$APP_DIR/server.py" ]]; then
-    log "ERROR: server.py not found in $APP_DIR"
+[[ -f "$APP_DIR/server.py" ]] || {
+    log "ERROR: server.py not found"
     exit 1
-fi
+}
 
-if [[ ! -f "$APP_DIR/venv/bin/activate" ]]; then
-    log "ERROR: Python virtual environment not found"
+[[ -f "$APP_DIR/venv/bin/activate" ]] || {
+    log "ERROR: Python virtual environment missing"
     exit 1
-fi
+}
 
-# Start Python server
-if ! tmux has-session -t pyserver 2>/dev/null; then
+# 1. Check if application is already healthy.
+if http_healthy; then
+    log "Existing Python application is healthy."
+    log "Not starting another Python process."
 
+elif tmux has-session -t pyserver 2>/dev/null; then
+    log "Python tmux session exists. Waiting for HTTP health."
+
+else
+    # Never kill a process occupying the application port.
     if ss -lntH '( sport = :5000 )' | grep -q .; then
-        log "ERROR: Port 5000 is already in use."
-        echo "Check with: sudo ss -lntp | grep ':5000'"
+        log "Port 5000 is occupied, but HTTP is not healthy."
+        log "Refusing to start a duplicate application."
         exit 1
     fi
 
+    log "Starting Python in tmux."
+
     tmux new-session -d -s pyserver \
-        "bash -lc 'cd \"$APP_DIR\" && source venv/bin/activate && python3 -u server.py 2>&1 | tee -a \"$PY_LOG\"'"
-
-    log "Python server started"
-
-else
-    log "Python server already running"
+      "bash -lc 'cd \"$APP_DIR\" && source \"$APP_DIR/venv/bin/activate\" && exec python3 -u server.py >> \"$PY_LOG\" 2>&1'"
 fi
 
-# Wait and verify Python server
-sleep 3
+# 2. Wait up to 60 seconds for HTTP response.
+APP_READY=false
 
-if ! ss -lntH '( sport = :5000 )' | grep -q .; then
-    log "ERROR: Python server is not listening on port 5000"
-    echo "Check Python log: $PY_LOG"
-    echo "Check session: tmux attach -t pyserver"
+for i in $(seq 1 30); do
+    if http_healthy; then
+        APP_READY=true
+        break
+    fi
+
+    if ! tmux has-session -t pyserver 2>/dev/null; then
+        log "Python tmux session exited unexpectedly."
+        break
+    fi
+
+    log "Waiting for Python HTTP server... ($i/30)"
+    sleep 2
+done
+
+if [[ "$APP_READY" != true ]]; then
+    log "ERROR: Python application failed health check."
+    log "Python log: $PY_LOG"
     exit 1
 fi
 
-log "Python server is listening on port 5000"
+log "SUCCESS: Python application responding on port $PORT."
 
-# Start Cloudflare Tunnel
+# 3. Start Cloudflare only if not already running.
 if ! tmux has-session -t cloudflare 2>/dev/null; then
 
     : > "$LATEST_URL"
 
     tmux new-session -d -s cloudflare \
-        "bash -lc 'set -o pipefail; cloudflared tunnel --url http://127.0.0.1:5000 2>&1 | while IFS= read -r line; do printf \"%s\\n\" \"\$line\" | tee -a \"$TUNNEL_LOG\"; if [[ \"\$line\" =~ (https://[a-zA-Z0-9-]+\\.trycloudflare\\.com) ]]; then url=\"\${BASH_REMATCH[1]}\"; printf \"%s\\n\" \"\$url\" > \"$LATEST_URL\"; printf \"[%s] %s\\n\" \"\$(date \"+%F %T\")\" \"\$url\" >> \"$URL_HISTORY\"; printf \"Latest URL saved: %s\\n\" \"\$url\"; fi; done'"
+      "bash -lc 'set -o pipefail; cloudflared tunnel --url http://127.0.0.1:$PORT 2>&1 | while IFS= read -r line; do printf \"%s\n\" \"\$line\" | tee -a \"$TUNNEL_LOG\"; if [[ \"\$line\" =~ (https://[a-zA-Z0-9-]+\\.trycloudflare\\.com) ]]; then url=\"\${BASH_REMATCH[1]}\"; printf \"%s\n\" \"\$url\" > \"$LATEST_URL\"; printf \"[%s] %s\n\" \"\$(date \"+%F %T\")\" \"\$url\" >> \"$URL_HISTORY\"; fi; done'"
 
-    log "Cloudflare Tunnel started"
+    log "Cloudflare Tunnel started."
 
 else
-    log "Cloudflare Tunnel already running"
+    log "Existing Cloudflare Tunnel preserved."
 fi
 
-echo
-echo "========== SYSTEM INFORMATION =========="
-echo "Linux user:        $CURRENT_USER"
-echo "Home directory:    $HOME_DIR"
-echo "Application:       $APP_DIR"
-
-echo
-echo "========== TMUX SESSIONS =========="
-tmux ls
-
-echo
-echo "========== LOG FILES =========="
-echo "Python log:        $PY_LOG"
-echo "Tunnel log:        $TUNNEL_LOG"
-echo "Startup log:       $STARTUP_LOG"
-echo "Latest tunnel URL: $LATEST_URL"
-echo "URL history:       $URL_HISTORY"
-
-echo
-echo "========== COMMANDS =========="
-echo "Show current URL:  cat '$LATEST_URL'"
-echo "View Python:       tmux attach -t pyserver"
-echo "View Cloudflare:   tmux attach -t cloudflare"
-
-echo
-echo "Detach from tmux: Ctrl+B, then D"
-# Wait for Cloudflare URL
-for i in {1..30}; do
-    if [[ -s "$LATEST_URL" ]] && grep -q 'https://.*trycloudflare.com' "$LATEST_URL"; then
+# 4. Wait for URL only if it is not already available.
+for i in $(seq 1 30); do
+    if [[ -s "$LATEST_URL" ]] &&
+       grep -q 'https://.*trycloudflare.com' "$LATEST_URL"; then
         break
     fi
     sleep 2
 done
 
-# Send URL once and exit
-if [[ -s "$LATEST_URL" ]]; then
+# 5. Preserve existing Telegram URL notification.
+if [[ -s "$LATEST_URL" ]] &&
+   [[ -f "$APP_DIR/telegram_url_monitor.sh" ]]; then
+
     bash "$APP_DIR/telegram_url_monitor.sh"
+
 else
-    log "Cloudflare URL not generated. Telegram notification skipped."
+    log "Tunnel URL or Telegram monitor unavailable."
 fi
+
+log "Startup checks completed."
+
+echo
+echo "Python HTTP status:"
+curl -sS -o /dev/null -w "%{http_code}\n" "$APP_URL"
+
+echo
+tmux ls
+
+echo "Latest URL:"
+cat "$LATEST_URL" 2>/dev/null || true

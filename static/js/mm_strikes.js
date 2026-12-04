@@ -25,6 +25,7 @@ async function initMarketMakingModule() {
     const savedBid = localStorage.getItem('mm_filter_min_bid');
     const savedTicks = localStorage.getItem('mm_filter_min_ticks');
     const savedEdge = localStorage.getItem('mm_filter_min_edge');
+    const savedOiVal = localStorage.getItem('mm_filter_min_oi_value');
     const savedUnderlying = localStorage.getItem('mm_filter_underlying');
 
     if (savedUnderlying && ['ALL', 'BTC', 'ETH'].includes(savedUnderlying.toUpperCase())) {
@@ -44,6 +45,10 @@ async function initMarketMakingModule() {
     if (savedEdge !== null) {
       const inp = document.getElementById('mmInpMinEdge');
       if (inp) inp.value = savedEdge;
+    }
+    if (savedOiVal !== null) {
+      const inp = document.getElementById('mmInpMinOiValue');
+      if (inp) inp.value = savedOiVal;
     }
   } catch (e) { }
 
@@ -129,10 +134,12 @@ async function loadMarketMakingStrikes(underlying = null, expiry = null, isBackg
   const rawBid = (document.getElementById('mmInpMinBid')?.value ?? '').trim();
   const rawTicks = (document.getElementById('mmInpMinTicks')?.value ?? '').trim();
   const rawEdge = (document.getElementById('mmInpMinEdge')?.value ?? '').trim();
+  const rawOiVal = (document.getElementById('mmInpMinOiValue')?.value ?? '').trim();
 
   const minBid = rawBid === '' ? '0' : rawBid;
   const minTicks = rawTicks === '' ? '0' : rawTicks;
   const minEdge = rawEdge === '' ? '-999999' : rawEdge;
+  const minOiValue = rawOiVal === '' ? '0' : rawOiVal;
 
   // Visual button states
   document.querySelectorAll('.mm-asset-btn').forEach(btn => {
@@ -141,7 +148,7 @@ async function loadMarketMakingStrikes(underlying = null, expiry = null, isBackg
 
   const tbody = document.getElementById('mmTbody');
   if (tbody && !mmLastData && !isBackground) {
-    tbody.innerHTML = `<tr><td colspan="14" style="text-align:center; padding:32px; color:var(--text-muted);"><span class="spinner"></span> Loading & subscribing to live WebSocket options stream for ${mmCurrentUnderlying}...</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="15" style="text-align:center; padding:32px; color:var(--text-muted);"><span class="spinner"></span> Loading & subscribing to live WebSocket options stream for ${mmCurrentUnderlying}...</td></tr>`;
   }
 
   mmIsLoading = true;
@@ -151,7 +158,8 @@ async function loadMarketMakingStrikes(underlying = null, expiry = null, isBackg
       expiry: mmSelectedExpiry,
       min_bid: minBid,
       min_ticks: minTicks,
-      min_edge: minEdge
+      min_edge: minEdge,
+      min_oi_value: minOiValue
     });
 
     if (data && data.success) {
@@ -174,14 +182,14 @@ async function loadMarketMakingStrikes(underlying = null, expiry = null, isBackg
       subscribeAllMmOptionSymbols(data.all_strikes || []);
     } else {
       if (tbody && !mmLastData && !isBackground) {
-        tbody.innerHTML = `<tr><td colspan="14" style="text-align:center; padding:32px; color:var(--red);">Failed to load strike data: ${data?.error || 'Unknown error'}<br><button type="button" class="btn btn-sm btn-primary mt-2" onclick="loadMarketMakingStrikes('${mmCurrentUnderlying}', '${mmSelectedExpiry}')">🔄 Retry Now</button></td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="15" style="text-align:center; padding:32px; color:var(--red);">Failed to load strike data: ${data?.error || 'Unknown error'}<br><button type="button" class="btn btn-sm btn-primary mt-2" onclick="loadMarketMakingStrikes('${mmCurrentUnderlying}', '${mmSelectedExpiry}')">🔄 Retry Now</button></td></tr>`;
       } else {
         console.warn('[MM Strikes] Sync notice:', data?.error);
       }
     }
   } catch (err) {
     if (tbody && !mmLastData && !isBackground) {
-      tbody.innerHTML = `<tr><td colspan="14" style="text-align:center; padding:32px; color:var(--red);">Error connecting to API: ${err.message}<br><button type="button" class="btn btn-sm btn-primary mt-2" onclick="loadMarketMakingStrikes('${mmCurrentUnderlying}', '${mmSelectedExpiry}')">🔄 Retry Now</button></td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="15" style="text-align:center; padding:32px; color:var(--red);">Error connecting to API: ${err.message}<br><button type="button" class="btn btn-sm btn-primary mt-2" onclick="loadMarketMakingStrikes('${mmCurrentUnderlying}', '${mmSelectedExpiry}')">🔄 Retry Now</button></td></tr>`;
     } else {
       console.warn('[MM Strikes] Transient connection error:', err.message);
     }
@@ -262,15 +270,18 @@ function getActiveMmCriteria() {
   const rawBid = (document.getElementById('mmInpMinBid')?.value ?? '').trim();
   const rawTicks = (document.getElementById('mmInpMinTicks')?.value ?? '').trim();
   const rawEdge = (document.getElementById('mmInpMinEdge')?.value ?? '').trim();
+  const rawOiVal = (document.getElementById('mmInpMinOiValue')?.value ?? '').trim();
 
   const minBidVal = rawBid === '' ? null : parseFloat(rawBid);
   const minTicksVal = rawTicks === '' ? null : parseFloat(rawTicks);
   const minEdgeVal = rawEdge === '' ? null : parseFloat(rawEdge);
+  const minOiVal = rawOiVal === '' ? null : parseFloat(rawOiVal);
 
   return {
     min_bid_price: (minBidVal !== null && !isNaN(minBidVal)) ? minBidVal : null,
     min_spread_ticks: (minTicksVal !== null && !isNaN(minTicksVal)) ? minTicksVal : null,
-    min_net_edge_pct: (minEdgeVal !== null && !isNaN(minEdgeVal)) ? minEdgeVal : null
+    min_net_edge_pct: (minEdgeVal !== null && !isNaN(minEdgeVal)) ? minEdgeVal : null,
+    min_oi_value: (minOiVal !== null && !isNaN(minOiVal)) ? minOiVal : null
   };
 }
 
@@ -282,6 +293,7 @@ function evaluateMmItemCriteria(item, criteria) {
   const tick = item.tick_size ? item.tick_size : (isEth ? 0.01 : 0.1);
   const bid = item.bid || 0;
   const ask = item.ask || 0;
+  const oiVal = Number(item.open_interest !== undefined ? item.open_interest : (item.oi_value || 0)) || 0;
 
   if (bid > 0 && ask > 0 && ask >= bid) {
     item.spread = ask - bid;
@@ -295,6 +307,7 @@ function evaluateMmItemCriteria(item, criteria) {
     if (criteria.min_bid_price !== null && bid < criteria.min_bid_price) reasons.push(`Bid ${bid.toFixed(2)} < ${criteria.min_bid_price}`);
     if (criteria.min_spread_ticks !== null && item.spread_ticks < criteria.min_spread_ticks) reasons.push(`Spread Ticks < ${criteria.min_spread_ticks}`);
     if (criteria.min_net_edge_pct !== null && item.net_edge_pct < criteria.min_net_edge_pct) reasons.push(`Net Edge % < ${criteria.min_net_edge_pct}%`);
+    if (criteria.min_oi_value !== null && criteria.min_oi_value > 0 && oiVal < criteria.min_oi_value) reasons.push(`OI Value ${oiVal.toFixed(2)} < ${criteria.min_oi_value}`);
 
     item.qualified = (reasons.length === 0);
     item.reasons_failed = reasons;
@@ -393,7 +406,7 @@ function renderMmTableRows() {
   if (filtered.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="14" style="text-align: center; padding: 40px; color: var(--text-muted);">
+        <td colspan="15" style="text-align: center; padding: 40px; color: var(--text-muted);">
           <div style="font-size: 1rem; margin-bottom: 6px;">No market making strikes match the selected criteria.</div>
           <div style="font-size: 0.78rem;">Try lowering the Min Net Edge % or Min Spread Ticks, or uncheck "Show Only Qualified".</div>
         </td>
@@ -684,6 +697,12 @@ function updateMmRowInPlace(item, sym, elRow) {
   const elEdge = document.getElementById(`mmEdge_${sym}`);
   if (elEdge) elEdge.textContent = (item.net_edge !== null && item.net_edge !== undefined) ? item.net_edge.toFixed(2) : '--';
 
+  const elOiVal = document.getElementById(`mmOiVal_${sym}`);
+  if (elOiVal) {
+    const oiCoin = Number(item.open_interest !== undefined ? item.open_interest : (item.oi_value || 0)) || 0;
+    elOiVal.textContent = oiCoin > 0 ? (oiCoin >= 10 ? formatNumber(oiCoin, 0) : formatNumber(oiCoin, 2)) : '0';
+  }
+
   const elOi = document.getElementById(`mmOi_${sym}`);
   if (elOi) {
     const spotPrice = getMmItemSpotPrice(item);
@@ -810,6 +829,8 @@ function buildMmRowHtml(item) {
     : (item.open_interest && spotPrice ? Number(item.open_interest) * spotPrice : null);
   const oiDisplay = formatCompactUsd(oiUsd);
   const coinStr = item.open_interest ? `${formatCoinAmount(item.open_interest, 3)} ${item.underlying || 'BTC'}` : '';
+  const oiNum = Number(item.open_interest !== undefined ? item.open_interest : (item.oi_value || 0)) || 0;
+  const oiValDisplay = oiNum > 0 ? (oiNum >= 10 ? formatNumber(oiNum, 0) : formatNumber(oiNum, 2)) : '0';
   const edgePct = item.net_edge_pct !== null ? `${item.net_edge_pct.toFixed(1)}%` : '0.0%';
 
   let edgeClass = '';
@@ -852,6 +873,7 @@ function buildMmRowHtml(item) {
       <td class="col-ticks text-right ticks-highlight" id="mmTicks_${item.symbol}">${ticks}</td>
       <td class="col-mid text-right" id="mmMid_${item.symbol}">${mid}</td>
       <td class="col-edge text-right" id="mmEdge_${item.symbol}" style="font-weight: 600;">${netEdge}</td>
+      <td class="col-oival text-right" id="mmOiVal_${item.symbol}" title="OI (same as Option Chain)" style="font-size: 0.82rem; color: var(--text-secondary);">${oiValDisplay}</td>
       <td class="col-oi text-right" id="mmOi_${item.symbol}" title="Open Interest: ${oiDisplay}${coinStr ? ` (${coinStr})` : ''}" style="font-size: 0.82rem; color: var(--text-secondary);">${oiDisplay}</td>
       <td class="col-edgepct text-right ${edgeClass}" id="mmEdgePct_${item.symbol}" style="font-size: 0.88rem;">${edgePct}</td>
       <td class="col-age text-center mono-num" id="mmAge_${item.symbol}" title="Quote Age: ${formatMmAge(item.last_tick_time || Date.now())} • Stream: l1_orderbook" style="font-size: 0.78rem; font-weight: 600; color: #10b981;">${formatMmAge(item.last_tick_time || Date.now())}</td>
@@ -1118,9 +1140,11 @@ function onMmCriteriaChange() {
       const b = document.getElementById('mmInpMinBid')?.value ?? '';
       const t = document.getElementById('mmInpMinTicks')?.value ?? '';
       const e = document.getElementById('mmInpMinEdge')?.value ?? '';
+      const o = document.getElementById('mmInpMinOiValue')?.value ?? '';
       localStorage.setItem('mm_filter_min_bid', b);
       localStorage.setItem('mm_filter_min_ticks', t);
       localStorage.setItem('mm_filter_min_edge', e);
+      localStorage.setItem('mm_filter_min_oi_value', o);
     } catch (err) { }
 
     if (!mmLastData || !mmLastData.all_strikes) {
