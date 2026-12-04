@@ -894,6 +894,94 @@ tr.row-max-oi:hover {
   box-sizing: border-box;
   min-height: 46px;
   flex-wrap: wrap;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.mm-trade-card:hover {
+  background: rgba(30, 41, 59, 0.55);
+}
+
+.mm-cycle-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  font-size: 0.85rem;
+  color: #94a3b8;
+  transition: transform 0.15s ease, color 0.15s ease;
+  user-select: none;
+}
+
+.mm-trade-card.expanded .mm-cycle-chevron {
+  color: #38bdf8;
+  transform: rotate(90deg);
+}
+
+.mm-cycle-details {
+  flex-basis: 100%;
+  width: 100%;
+  margin-top: 4px;
+  padding: 10px 12px;
+  background: rgba(11, 14, 20, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  border-radius: 7px;
+  cursor: default;
+}
+
+.mm-details-orders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.mm-details-order-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 5px;
+  font-size: 0.74rem;
+  font-family: monospace;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.mm-details-order-chip.buy {
+  border-left: 3px solid #10b981;
+}
+
+.mm-details-order-chip.sell {
+  border-left: 3px solid #f43f5e;
+}
+
+.mm-details-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+
+.mm-details-table th {
+  text-align: left;
+  color: #94a3b8;
+  font-weight: 700;
+  padding: 5px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  text-transform: uppercase;
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+}
+
+.mm-details-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  font-family: monospace;
+  color: #e2e8f0;
+}
+
+.mm-details-table tr:last-child td {
+  border-bottom: none;
 }
 
 .mm-trade-card.waiting-cost {

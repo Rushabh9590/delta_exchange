@@ -293,6 +293,7 @@ class MMTradeCycle:
         self.current_ltp = None
         self.realized_pnl = 0.0
         self.unrealized_pnl = 0.0
+        self.trade_fills = []
 
         # Safety & user constraint flags
         self.no_stop_loss = True
@@ -333,6 +334,22 @@ class MMTradeCycle:
                 self.on_state_change(self)
             except Exception:
                 pass
+
+    def _record_fill(self, side: str, qty: int, price: float, order_id=None, pnl: float = 0.0):
+        """Records an executed fill chunk for display in the cycle details drawer."""
+        if not hasattr(self, "trade_fills") or self.trade_fills is None:
+            self.trade_fills = []
+        self.trade_fills.append({
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "order_id": order_id,
+            "side": side.upper(),
+            "qty": int(qty),
+            "price": round(float(price or 0.0), 4),
+            "pnl": round(float(pnl or 0.0), 6),
+            "role": "MAKER"
+        })
+        if len(self.trade_fills) > 200:
+            self.trade_fills = self.trade_fills[-200:]
 
     def log(self, msg: str):
         dt_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -388,6 +405,7 @@ class MMTradeCycle:
                     self.weighted_buy_price = self.buy_fill_price
                     self.cost_to_cost_price, _, _, _ = self.calculate_cost_to_cost_price(self.buy_fill_price)
                 self.buy_fill_time = datetime.now(timezone.utc).isoformat()
+                self._record_fill("buy", int(increment), avg_fill, oid, pnl=0.0)
 
                 # If a SELL exit order is already active (e.g. averaging down), sync its size & price immediately
                 if self.sell_order_id is not None:
@@ -487,6 +505,7 @@ class MMTradeCycle:
                 # Add incremental realized PnL
                 chunk_pnl = (self.sell_fill_price - (self.buy_fill_price or 0.0)) * increment * self.contract_value
                 self.realized_pnl += chunk_pnl
+                self._record_fill("sell", int(increment), self.sell_fill_price or avg_fill, oid, pnl=round(chunk_pnl, 6))
 
                 is_buy_finished = (self.buy_order_id is None or self.buy_unfilled_qty == 0 or self.buy_filled_qty >= self.total_size)
                 is_all_sold = (self.buy_filled_qty > 0 and self.sell_filled_qty >= self.buy_filled_qty)
@@ -714,6 +733,7 @@ class MMTradeCycle:
             "unrealized_pnl": self.unrealized_pnl,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
+            "trade_fills": list(getattr(self, "trade_fills", [])),
             "logs": self.logs[-20:]
         }
 
@@ -767,6 +787,7 @@ class MMTradeCycle:
         cycle.state = data.get("state", "INIT")
         cycle.status_message = data.get("status_message", "Recovered from persistence")
         cycle.created_at = data.get("created_at", cycle.created_at)
+        cycle.trade_fills = list(data.get("trade_fills", []))
         cycle.logs = data.get("logs", [])
         cycle._order_fills_map = {}
         if cycle.buy_order_id and cycle.buy_filled_qty > 0:
@@ -3253,6 +3274,7 @@ class MMTradeCycle:
                             if b_unfilled == 0 or b_state == "closed":
                                 self.buy_order_id = None
                                 self.buy_unfilled_qty = 0
+                            self._record_fill("buy", int(b_inc), b_avg, b_oid, pnl=0.0)
                             self._sync_sell_order_after_averaging(int(b_inc), b_avg)
                         elif b_state in ("closed", "cancelled"):
                             self.buy_order_id = None
@@ -3285,6 +3307,7 @@ class MMTradeCycle:
 
                         chunk_pnl = (self.sell_fill_price - (self.buy_fill_price or 0.0)) * increment * self.contract_value
                         self.realized_pnl += chunk_pnl
+                        self._record_fill("sell", int(increment), self.sell_fill_price or avg_fill, oid, pnl=round(chunk_pnl, 6))
 
                         if (self.sell_filled_qty >= self.buy_filled_qty and self.buy_filled_qty >= self.total_size) or (self.buy_unfilled_qty == 0 and self.sell_filled_qty >= self.buy_filled_qty):
                             actual_pos = 0
@@ -3623,6 +3646,87 @@ class DeltaMMEngine:
         res = cycle.add_lots(extra_lots, limit_price=limit_price)
         save_all_trades_state(self.active_cycles, self.history_cycles)
         return res
+
+    def get_trade_details(self, trade_id: str) -> dict:
+        cycle = self.get_cycle(trade_id)
+        if not cycle:
+            # Also check history_cycles
+            with self._lock:
+                hist = next((h for h in self.history_cycles if h.get("trade_id") == trade_id), None)
+            if not hist:
+                return {"success": False, "error": f"Trade {trade_id} not found."}
+            return {
+                "success": True,
+                "trade": hist,
+                "open_orders": [],
+                "fills": list(reversed(hist.get("trade_fills", [])))
+            }
+
+        open_orders = []
+        if cycle.buy_order_id and cycle.buy_unfilled_qty > 0:
+            open_orders.append({
+                "order_id": cycle.buy_order_id,
+                "side": "BUY",
+                "qty": int(cycle.buy_placed_qty or cycle.buy_unfilled_qty),
+                "unfilled": int(cycle.buy_unfilled_qty),
+                "filled": int(max(0, (cycle.buy_placed_qty or cycle.buy_unfilled_qty) - cycle.buy_unfilled_qty)),
+                "limit_price": cycle.buy_limit_price,
+                "status": cycle.buy_peg_status or "OPEN"
+            })
+        if cycle.sell_order_id and cycle.sell_unfilled_qty > 0:
+            open_orders.append({
+                "order_id": cycle.sell_order_id,
+                "side": "SELL",
+                "qty": int(cycle.sell_placed_qty or cycle.sell_unfilled_qty),
+                "unfilled": int(cycle.sell_unfilled_qty),
+                "filled": int(max(0, (cycle.sell_placed_qty or cycle.sell_unfilled_qty) - cycle.sell_unfilled_qty)),
+                "limit_price": cycle.sell_limit_price,
+                "cost_floor": cycle.cost_to_cost_price,
+                "status": cycle.sell_peg_status or "OPEN"
+            })
+
+        fills = list(getattr(cycle, "trade_fills", []) or [])
+        # Also fetch recent fills from Delta Exchange for this product since cycle creation
+        try:
+            if cycle.client and cycle.product_id:
+                res = cycle.client.request("GET", "/v2/fills", query={"product_ids": str(cycle.product_id), "page_size": 50}, auth=True)
+                raw_fills = (res.json().get("result", []) if res and res.status_code == 200 else []) or []
+                created_iso = cycle.created_at or ""
+                seen_keys = set(
+                    (str(f.get("order_id") or ""), f.get("side", "").upper(), int(f.get("qty") or 0))
+                    for f in fills
+                )
+                for rf in raw_fills:
+                    rf_time = rf.get("created_at") or ""
+                    if created_iso and rf_time and rf_time < created_iso:
+                        continue
+                    rf_oid = rf.get("order_id")
+                    rf_side = str(rf.get("side") or "").upper()
+                    rf_qty = int(float(rf.get("size") or 0))
+                    rf_price = float(rf.get("price") or 0.0)
+                    rf_role = str(rf.get("role") or "MAKER").upper()
+                    key = (str(rf_oid or ""), rf_side, rf_qty)
+                    if rf_qty > 0 and key not in seen_keys:
+                        seen_keys.add(key)
+                        fills.append({
+                            "timestamp": rf_time,
+                            "order_id": rf_oid,
+                            "side": rf_side,
+                            "qty": rf_qty,
+                            "price": round(rf_price, 4),
+                            "pnl": 0.0,
+                            "role": rf_role
+                        })
+        except Exception:
+            pass
+
+        fills.sort(key=lambda x: x.get("timestamp") or "", reverse=True)
+        return {
+            "success": True,
+            "trade": cycle.to_dict(),
+            "open_orders": open_orders,
+            "fills": fills
+        }
 
     def cancel_trade(self, trade_id: str, market_close: bool = True) -> dict:
         cycle = self.get_cycle(trade_id)

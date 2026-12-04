@@ -1720,6 +1720,21 @@ def add_lots_market_making_trade():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+@app.route("/api/mm/trade/details", methods=["GET"])
+def get_market_making_trade_details():
+    """
+    Returns open working orders and executed fills/trades for a specific MM trade cycle.
+    """
+    try:
+        trade_id = request.args.get("trade_id")
+        if not trade_id:
+            return jsonify({"success": False, "error": "'trade_id' query param is required."}), 400
+        res = mm_engine.get_trade_details(trade_id)
+        return jsonify(res)
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @app.route("/api/mm/trade/cancel", methods=["POST"])
 def cancel_market_making_trade():
     """

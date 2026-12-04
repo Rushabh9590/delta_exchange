@@ -1242,6 +1242,7 @@ function addMmStrikeToStudio(symbol, side, optionType, strike, expiry, price) {
 let mmActiveTradesCache = [];
 let mmSelectedTradeItem = null;
 let mmTradePollTimer = null;
+let mmExpandedCycles = new Set();
 
 /**
  * Opens 1-Lot MM Trade Setup Modal for a selected strike
@@ -1581,7 +1582,11 @@ function renderActiveMmTrades(trades) {
       // ----------------------------------------------------
       // IN-PLACE UPDATE (preserves user typing and focus!)
       // ----------------------------------------------------
-      cardEl.className = `${cardClass} mm-trade-strip`;
+      // Preserve expanded state class and refresh downside details if expanded
+      cardEl.className = `${cardClass} mm-trade-strip${mmExpandedCycles.has(t.trade_id) ? ' expanded' : ''}`;
+      if (mmExpandedCycles.has(t.trade_id)) {
+        loadMmCycleDetails(t.trade_id);
+      }
       cardEl.dataset.symbol = t.symbol;
 
       const leftEl = cardEl.querySelector('.mm-strip-left');
@@ -1672,14 +1677,17 @@ function renderActiveMmTrades(trades) {
       // INITIAL INSERTION (when card does not exist yet)
       // ----------------------------------------------------
       const div = document.createElement('div');
-      div.className = `${cardClass} mm-trade-strip`;
+      const isExpanded = mmExpandedCycles.has(t.trade_id);
+      div.className = `${cardClass} mm-trade-strip${isExpanded ? ' expanded' : ''}`;
       div.id = `card_${t.trade_id}`;
       div.dataset.symbol = t.symbol;
+      div.onclick = (e) => onMmCycleCardClick(e, t.trade_id);
 
       const formattedVal = formatMmPrice(activeOrderPrice, t.tick_size);
 
       div.innerHTML = `
         <div class="mm-strip-left">
+          <span class="mm-cycle-chevron" id="mmChevron_${t.trade_id}" title="Click row to view related orders & fills">▸</span>
           <span class="mm-trade-symbol">${t.symbol}</span>
           ${stateBadge}
           <span class="mm-strip-chip mm-chip-bidask" title="Live Market Best Bid / Ask">
@@ -1691,7 +1699,7 @@ function renderActiveMmTrades(trades) {
         </div>
 
         ${t.is_running ? `
-          <div class="mm-strip-actions">
+          <div class="mm-strip-actions" onclick="event.stopPropagation()">
             ${t.state === 'DUAL_ACTIVE' ? `
               <select id="selSide_${t.trade_id}" class="mm-upload-input" style="width: auto; padding: 2px 4px;" data-buy="${t.buy_limit_price != null ? t.buy_limit_price : ''}" data-sell="${t.sell_limit_price != null ? t.sell_limit_price : ''}" onchange="onMmTradeSideChanged('${t.trade_id}')">
                 <option value="sell" selected>SELL Exit ($${t.sell_limit_price ? t.sell_limit_price.toFixed(2) : '--'})</option>
@@ -1707,8 +1715,12 @@ function renderActiveMmTrades(trades) {
             <button type="button" class="mm-btn-logs-link" id="btnLogs_${t.trade_id}" title="View real-time execution logs for this trade" onclick="openLiveLogsForTrade('${t.trade_id}')">Logs</button>
           </div>
         ` : ''}
+        <div class="mm-cycle-details" id="mmCycleDetails_${t.trade_id}" style="display:${isExpanded ? 'block' : 'none'};" onclick="event.stopPropagation()"></div>
       `;
       listEl.appendChild(div);
+      if (isExpanded) {
+        loadMmCycleDetails(t.trade_id);
+      }
     }
   });
 
@@ -1929,6 +1941,128 @@ async function submitAddLots() {
   }
 }
 window.submitAddLots = submitAddLots;
+
+function onMmCycleCardClick(event, tradeId) {
+  if (!event || !tradeId) return;
+  if (event.target.closest('.mm-strip-actions') || event.target.closest('.mm-cycle-details') || event.target.closest('button, input, select')) {
+    return;
+  }
+  toggleMmCycleDetails(tradeId);
+}
+window.onMmCycleCardClick = onMmCycleCardClick;
+
+function toggleMmCycleDetails(tradeId) {
+  const card = document.getElementById(`card_${tradeId}`);
+  const detailsEl = document.getElementById(`mmCycleDetails_${tradeId}`);
+  if (!card || !detailsEl) return;
+
+  if (mmExpandedCycles.has(tradeId)) {
+    mmExpandedCycles.delete(tradeId);
+    card.classList.remove('expanded');
+    detailsEl.style.display = 'none';
+  } else {
+    mmExpandedCycles.add(tradeId);
+    card.classList.add('expanded');
+    detailsEl.style.display = 'block';
+    if (!detailsEl.innerHTML.trim()) {
+      detailsEl.innerHTML = `<div style="color:#94a3b8; font-size:0.76rem; padding:6px;">🔄 Loading related orders & executed trades...</div>`;
+    }
+    loadMmCycleDetails(tradeId);
+  }
+}
+window.toggleMmCycleDetails = toggleMmCycleDetails;
+
+async function loadMmCycleDetails(tradeId) {
+  const detailsEl = document.getElementById(`mmCycleDetails_${tradeId}`);
+  if (!detailsEl || !mmExpandedCycles.has(tradeId)) return;
+
+  try {
+    const res = await ApiService.getMMTradeDetails(tradeId);
+    if (!res || !res.success) {
+      detailsEl.innerHTML = `<div style="color:#fca5a5; font-size:0.76rem;">Failed to load details: ${res?.error || 'Unknown error'}</div>`;
+      return;
+    }
+
+    const openOrders = res.open_orders || [];
+    const fills = res.fills || [];
+    const t = res.trade || {};
+
+    let openOrdersHtml = '';
+    if (openOrders.length > 0) {
+      openOrdersHtml = `<div class="mm-details-orders">` + openOrders.map(o => {
+        const isBuy = o.side === 'BUY';
+        const costNote = (!isBuy && o.cost_floor) ? ` | Floor: $${Number(o.cost_floor).toFixed(2)}` : '';
+        return `
+          <div class="mm-details-order-chip ${isBuy ? 'buy' : 'sell'}">
+            <span style="font-weight:800; color:${isBuy ? '#10b981' : '#f43f5e'};">OPEN ${o.side}</span>
+            <span>#${o.order_id}</span>
+            <span>${o.unfilled}/${o.qty} lots @ <strong>$${o.limit_price != null ? Number(o.limit_price).toFixed(2) : '--'}</strong>${costNote}</span>
+            <span style="color:#94a3b8;">[${o.status}]</span>
+          </div>
+        `;
+      }).join('') + `</div>`;
+    } else {
+      openOrdersHtml = `<div style="color:#94a3b8; font-size:0.74rem; margin-bottom:8px;">No open working orders right now.</div>`;
+    }
+
+    let fillsHtml = '';
+    if (fills.length > 0) {
+      const rowsHtml = fills.map(f => {
+        const isBuy = (f.side || '').toUpperCase() === 'BUY';
+        const timeStr = f.timestamp ? new Date(f.timestamp).toLocaleTimeString() : '--';
+        const pnlStr = (!isBuy && f.pnl) ? `${f.pnl >= 0 ? '+' : ''}$${Number(f.pnl).toFixed(5)}` : '--';
+        const pnlColor = (!isBuy && f.pnl) ? (f.pnl >= 0 ? '#10b981' : '#f43f5e') : '#94a3b8';
+        return `
+          <tr>
+            <td>${timeStr}</td>
+            <td>#${f.order_id || '--'}</td>
+            <td style="font-weight:800; color:${isBuy ? '#10b981' : '#f43f5e'};">${f.side}</td>
+            <td>${f.qty}</td>
+            <td>$${Number(f.price || 0).toFixed(4)}</td>
+            <td style="color:#94a3b8;">${f.role || 'MAKER'}</td>
+            <td style="color:${pnlColor}; font-weight:700;">${pnlStr}</td>
+          </tr>
+        `;
+      }).join('');
+
+      fillsHtml = `
+        <table class="mm-details-table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Order ID</th>
+              <th>Side</th>
+              <th>Qty (Lots)</th>
+              <th>Fill Price ($)</th>
+              <th>Role</th>
+              <th>Realized PnL</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      `;
+    } else {
+      fillsHtml = `<div style="color:#94a3b8; font-size:0.74rem;">No executed fills recorded yet for this cycle.</div>`;
+    }
+
+    const heldLots = Math.max(0, (t.buy_filled_qty || 0) - (t.sell_filled_qty || 0));
+    const summaryLine = `
+      <div style="display:flex; flex-wrap:wrap; gap:14px; margin-top:8px; padding-top:6px; border-top:1px solid rgba(255,255,255,0.06); font-size:0.72rem; color:#94a3b8; font-family:monospace;">
+        <span>Bought: <strong style="color:#10b981;">${t.buy_filled_qty || 0}</strong></span>
+        <span>Sold: <strong style="color:#f43f5e;">${t.sell_filled_qty || 0}</strong></span>
+        <span>Held: <strong style="color:#fff;">${heldLots}</strong></span>
+        <span>Avg Buy Cost: <strong style="color:#38bdf8;">${t.buy_fill_price ? '$' + Number(t.buy_fill_price).toFixed(3) : '--'}</strong></span>
+        <span>Cost Floor: <strong style="color:#fbbf24;">${t.cost_to_cost_price ? '$' + Number(t.cost_to_cost_price).toFixed(2) : '--'}</strong></span>
+        <span>Realized PnL: <strong style="color:${(t.realized_pnl || 0) >= 0 ? '#10b981' : '#f43f5e'};">$${Number(t.realized_pnl || 0).toFixed(5)}</strong></span>
+      </div>
+    `;
+
+    detailsEl.innerHTML = openOrdersHtml + fillsHtml + summaryLine;
+  } catch (e) {
+    detailsEl.innerHTML = `<div style="color:#fca5a5; font-size:0.76rem;">Error loading details: ${e.message}</div>`;
+  }
+}
+window.loadMmCycleDetails = loadMmCycleDetails;
 
 /**
  * Cancels an active trade and squares off any open position at market order

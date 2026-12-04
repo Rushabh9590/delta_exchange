@@ -442,6 +442,14 @@ const ApiService = {
   },
 
   /**
+   * Fetches open orders and executed fills/trades for an active MM trade cycle
+   */
+  async getMMTradeDetails(tradeId) {
+    const res = await fetch(`/api/mm/trade/details?trade_id=${encodeURIComponent(tradeId)}`);
+    return await res.json();
+  },
+
+  /**
    * Cancels an active MM trade and closes open positions at market
    */
   async cancelMMTrade(tradeId, marketClose = true) {
