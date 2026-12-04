@@ -471,19 +471,19 @@ class DeltaPrivateWSManager:
 
         try:
             time_offset = 0
+            synced = False
             try:
                 from login import get_delta_client
                 cli = get_delta_client(account=self.account_name)
+                cli.sync_server_time()
                 time_offset = getattr(cli, "time_offset", 0)
-                if time_offset == 0:
-                    cli.sync_server_time()
-                    time_offset = getattr(cli, "time_offset", 0)
+                synced = True
             except Exception:
                 pass
 
             # Conservative safety bias: Delta rejects ANY future timestamp (even +1s)
-            # but allows up to 5-10s in the past. If uncalibrated, bias by -2 seconds.
-            eff_offset = time_offset if time_offset != 0 else -2
+            # due to 1s HTTP Date header truncation, but allows ~5-10s in the past.
+            eff_offset = (time_offset - 1) if synced else -2
             timestamp = str(int(time.time() + eff_offset))
             sig_data = "GET" + timestamp + "/live"
             signature = hmac.new(
