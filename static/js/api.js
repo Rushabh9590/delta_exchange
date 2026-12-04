@@ -346,6 +346,15 @@ const ApiService = {
     return await res.json();
   },
 
+  async saveMarketMakingConfig(cfg) {
+    const res = await fetch('/api/mm/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cfg || {})
+    });
+    return await res.json();
+  },
+
   /**
    * Fetches current account status ('main' or 'sub') and balances
    */

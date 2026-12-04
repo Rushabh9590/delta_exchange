@@ -73,6 +73,14 @@ async function initMarketMakingModule() {
         const inp = document.getElementById('mmInpMinEdge');
         if (inp && inp.value === '') inp.value = cfg.min_net_edge_pct;
       }
+      if (cfg.min_oi_btc > 0 && localStorage.getItem('mm_filter_min_oi_btc') === null) {
+        const inp = document.getElementById('mmInpMinOiBtc');
+        if (inp && inp.value === '') inp.value = cfg.min_oi_btc;
+      }
+      if (cfg.min_oi_eth > 0 && localStorage.getItem('mm_filter_min_oi_eth') === null) {
+        const inp = document.getElementById('mmInpMinOiEth');
+        if (inp && inp.value === '') inp.value = cfg.min_oi_eth;
+      }
       if (cfg.underlying && !mmCurrentUnderlying) {
         mmCurrentUnderlying = cfg.underlying;
       }
@@ -1159,6 +1167,17 @@ function onMmCriteriaChange() {
       localStorage.setItem('mm_filter_min_edge', e);
       localStorage.setItem('mm_filter_min_oi_btc', oBtc);
       localStorage.setItem('mm_filter_min_oi_eth', oEth);
+
+      // Sync filter criteria to backend .env so 24/7 Telegram scanner uses the exact same filters
+      if (typeof ApiService !== 'undefined' && typeof ApiService.saveMarketMakingConfig === 'function') {
+        ApiService.saveMarketMakingConfig({
+          min_bid_price: b.trim() === '' ? 0 : (parseFloat(b) || 0),
+          min_spread_ticks: t.trim() === '' ? 0 : (parseFloat(t) || 0),
+          min_net_edge_pct: e.trim() === '' ? -999999 : (parseFloat(e) || 0),
+          min_oi_btc: oBtc.trim() === '' ? 0 : (parseFloat(oBtc) || 0),
+          min_oi_eth: oEth.trim() === '' ? 0 : (parseFloat(oEth) || 0)
+        }).catch(() => {});
+      }
     } catch (err) { }
 
     if (!mmLastData || !mmLastData.all_strikes) {

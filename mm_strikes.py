@@ -150,9 +150,18 @@ def start_mm_background_scanner(interval_seconds: float = 4.0):
                 if is_active_telegram_sender():
                     cfg = get_telegram_config()
                     if cfg.get("enabled") and cfg.get("is_configured"):
+                        mm_cfg = get_mm_config()
                         for asset in ["BTC", "ETH"]:
                             try:
-                                evaluate_mm_strikes(underlying=asset, check_alerts=True)
+                                min_oi = mm_cfg.get("min_oi_eth", 0.0) if asset == "ETH" else mm_cfg.get("min_oi_btc", 0.0)
+                                evaluate_mm_strikes(
+                                    underlying=asset,
+                                    min_bid_price=mm_cfg.get("min_bid_price"),
+                                    min_spread_ticks=mm_cfg.get("min_spread_ticks"),
+                                    min_net_edge_pct=mm_cfg.get("min_net_edge_pct"),
+                                    min_oi_value=min_oi,
+                                    check_alerts=True
+                                )
                             except Exception:
                                 pass
             except Exception:
@@ -199,15 +208,82 @@ def get_mm_config() -> dict:
     except (ValueError, TypeError):
         refresh_sec = 0.25
 
+    try:
+        min_oi_btc = float(os.getenv("MM_MIN_OI_BTC", "0"))
+    except (ValueError, TypeError):
+        min_oi_btc = 0.0
+
+    try:
+        min_oi_eth = float(os.getenv("MM_MIN_OI_ETH", "0"))
+    except (ValueError, TypeError):
+        min_oi_eth = 0.0
+
     return {
         "min_bid_price": min_bid,
         "min_spread_ticks": min_ticks,
         "min_net_edge_pct": min_net_edge_pct,
+        "min_oi_btc": min_oi_btc,
+        "min_oi_eth": min_oi_eth,
         "underlying": underlying,
         "lot_size_btc": lot_size_btc,
         "lot_size_eth": lot_size_eth,
         "refresh_interval": refresh_sec
     }
+
+
+_MM_CONFIG_LOCK = threading.Lock()
+
+
+def update_mm_config(
+    min_bid_price: float = None,
+    min_spread_ticks: float = None,
+    min_net_edge_pct: float = None,
+    min_oi_btc: float = None,
+    min_oi_eth: float = None
+) -> dict:
+    """
+    Persists updated Market Making filter criteria to .env and os.environ
+    so both the web UI and the 24/7 Telegram scanner use the exact same filters.
+    """
+    updates = {}
+    if min_bid_price is not None:
+        updates["MM_MIN_BID_PRICE"] = str(float(min_bid_price))
+    if min_spread_ticks is not None:
+        updates["MM_MIN_SPREAD_TICKS"] = str(float(min_spread_ticks))
+    if min_net_edge_pct is not None:
+        updates["MM_MIN_NET_EDGE_PCT"] = str(float(min_net_edge_pct))
+    if min_oi_btc is not None:
+        updates["MM_MIN_OI_BTC"] = str(float(min_oi_btc))
+    if min_oi_eth is not None:
+        updates["MM_MIN_OI_ETH"] = str(float(min_oi_eth))
+
+    if updates:
+        with _MM_CONFIG_LOCK:
+            for k, v in updates.items():
+                os.environ[k] = v
+
+            env_path = BASE_DIR / ".env"
+            try:
+                lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
+                seen = set()
+                new_lines = []
+                for line in lines:
+                    stripped = line.strip()
+                    if stripped and not stripped.startswith("#") and "=" in line:
+                        key = line.split("=", 1)[0].strip()
+                        if key in updates:
+                            new_lines.append(f"{key}={updates[key]}")
+                            seen.add(key)
+                            continue
+                    new_lines.append(line)
+                for k, v in updates.items():
+                    if k not in seen:
+                        new_lines.append(f"{k}={v}")
+                env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+            except Exception as e:
+                print(f"[MM CONFIG] Warning writing .env: {e}", flush=True)
+
+    return get_mm_config()
 
 
 def get_auto_trade_lot_size(asset: str) -> int:

@@ -159,7 +159,7 @@ from multileg import (
     start_master_sync_daemon,
     get_client
 )
-from mm_strikes import evaluate_mm_strikes, get_mm_config, start_mm_background_scanner
+from mm_strikes import evaluate_mm_strikes, get_mm_config, update_mm_config, start_mm_background_scanner
 from mm_execution import mm_engine, rotate_log_file, set_log_broadcast_callback
 from websocket import DeltaWebSocketManager
 from armed_targets import armed_target_manager
@@ -1229,12 +1229,30 @@ def get_market_making_strikes():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
-@app.route("/api/mm/config", methods=["GET"])
-def get_market_making_config():
+@app.route("/api/mm/config", methods=["GET", "POST"])
+def market_making_config():
     """
-    Returns default Market Making criteria from .env configuration.
+    GET: Returns Market Making criteria from .env configuration.
+    POST: Persists updated criteria so both Web UI and 24/7 Telegram scanner use the exact same filters.
     """
     try:
+        if request.method == "POST":
+            data = request.get_json() or {}
+            def _opt_float(key):
+                v = data.get(key)
+                if v is None or str(v).strip() == "":
+                    return None
+                return float(v)
+
+            cfg = update_mm_config(
+                min_bid_price=_opt_float("min_bid_price"),
+                min_spread_ticks=_opt_float("min_spread_ticks"),
+                min_net_edge_pct=_opt_float("min_net_edge_pct"),
+                min_oi_btc=_opt_float("min_oi_btc"),
+                min_oi_eth=_opt_float("min_oi_eth")
+            )
+            return jsonify({"success": True, "config": cfg})
+
         cfg = get_mm_config()
         return jsonify({"success": True, "config": cfg})
     except Exception as e:
