@@ -2019,8 +2019,6 @@ async function loadMmCycleDetails(tradeId) {
               second: '2-digit'
             })
           : '--';
-        const pnlStr = (!isBuy && f.pnl) ? `${f.pnl >= 0 ? '+' : ''}$${Number(f.pnl).toFixed(5)}` : '--';
-        const pnlColor = (!isBuy && f.pnl) ? (f.pnl >= 0 ? '#10b981' : '#f43f5e') : '#94a3b8';
         return `
           <tr>
             <td>${timeStr}</td>
@@ -2029,7 +2027,6 @@ async function loadMmCycleDetails(tradeId) {
             <td>${f.qty}</td>
             <td>$${Number(f.price || 0).toFixed(4)}</td>
             <td style="color:#94a3b8;">${f.role || 'MAKER'}</td>
-            <td style="color:${pnlColor}; font-weight:700;">${pnlStr}</td>
           </tr>
         `;
       }).join('');
@@ -2044,7 +2041,6 @@ async function loadMmCycleDetails(tradeId) {
               <th>Qty (Lots)</th>
               <th>Fill Price ($)</th>
               <th>Role</th>
-              <th>Realized PnL</th>
             </tr>
           </thead>
           <tbody>${rowsHtml}</tbody>
