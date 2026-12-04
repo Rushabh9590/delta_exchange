@@ -1684,6 +1684,42 @@ def stop_buying_market_making_trade():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+@app.route("/api/mm/trade/add-lots", methods=["POST"])
+def add_lots_market_making_trade():
+    """
+    Adds extra BUY lots to an active MM trade to average down entry cost.
+    Automatically updates held inventory, weighted avg cost, Cost-to-Cost floor, and SELL exit order.
+    """
+    try:
+        data = request.get_json() or {}
+        trade_id = data.get("trade_id")
+        extra_lots = data.get("extra_lots")
+        limit_price = data.get("limit_price")
+
+        if not trade_id:
+            return jsonify({"success": False, "error": "'trade_id' is required."}), 400
+        try:
+            extra_lots_int = int(extra_lots)
+        except (ValueError, TypeError):
+            return jsonify({"success": False, "error": "'extra_lots' must be a valid integer >= 1."}), 400
+        if extra_lots_int < 1:
+            return jsonify({"success": False, "error": "'extra_lots' must be >= 1."}), 400
+
+        parsed_price = None
+        if limit_price is not None and str(limit_price).strip() != "":
+            try:
+                parsed_price = float(limit_price)
+                if parsed_price <= 0:
+                    return jsonify({"success": False, "error": "'limit_price' must be > 0."}), 400
+            except (ValueError, TypeError):
+                return jsonify({"success": False, "error": "'limit_price' must be a valid number."}), 400
+
+        res = mm_engine.add_lots(trade_id, extra_lots_int, limit_price=parsed_price)
+        return jsonify(res)
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @app.route("/api/mm/trade/cancel", methods=["POST"])
 def cancel_market_making_trade():
     """

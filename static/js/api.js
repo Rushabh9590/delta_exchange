@@ -426,6 +426,22 @@ const ApiService = {
   },
 
   /**
+   * Adds extra BUY lots to an active MM trade to average down cost & update SELL exit
+   */
+  async addMMLots(tradeId, extraLots, limitPrice = null) {
+    const payload = { trade_id: tradeId, extra_lots: extraLots };
+    if (limitPrice !== null && limitPrice !== undefined && limitPrice !== '') {
+      payload.limit_price = limitPrice;
+    }
+    const res = await fetch('/api/mm/trade/add-lots', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return await res.json();
+  },
+
+  /**
    * Cancels an active MM trade and closes open positions at market
    */
   async cancelMMTrade(tradeId, marketClose = true) {

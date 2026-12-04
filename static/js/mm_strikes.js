@@ -1625,9 +1625,13 @@ function renderActiveMmTrades(trades) {
         inp.step = t.tick_size || 0.1;
       }
 
-      // Update Stop Buying and Logs buttons
+      // Update Auto-Peg, Stop Buying and Logs buttons
       const actionsEl = cardEl.querySelector('.mm-strip-actions');
       if (actionsEl) {
+        const btnAuto = actionsEl.querySelector(`#btnAuto_${t.trade_id}`);
+        if (btnAuto) {
+          btnAuto.style.display = isManualLocked ? 'inline-flex' : 'none';
+        }
         const canStopBuy = (t.buy_unfilled_qty == null || t.buy_unfilled_qty > 0) && t.is_running;
         let btnStopBuy = actionsEl.querySelector(`#btnStopBuy_${t.trade_id}`);
         const cancelBtn = actionsEl.querySelector('.mm-btn-cancel');
@@ -1696,6 +1700,8 @@ function renderActiveMmTrades(trades) {
             ` : `<span style="font-size: 0.72rem; color: #94a3b8;">Price:</span>`}
             <input type="number" step="${t.tick_size || 0.1}" class="mm-upload-input" id="inpUpload_${t.trade_id}" value="${formattedVal}" placeholder="Price" oninput="this.dataset.dirty='true'" onkeydown="if(event.key==='Enter')uploadActiveTradePrice('${t.trade_id}')" />
             <button type="button" class="mm-btn-upload" id="btnUpload_${t.trade_id}" onclick="uploadActiveTradePrice('${t.trade_id}')">Update</button>
+            <button type="button" class="mm-btn-add-lots" id="btnAddLots_${t.trade_id}" title="Add extra BUY lots to average down cost & update SELL exit" onclick="openAddLotsModal('${t.trade_id}')">+ Add Lots</button>
+            <button type="button" class="mm-btn-autopeg" id="btnAuto_${t.trade_id}" style="display:${isManualLocked ? 'inline-flex' : 'none'};" title="Clear manual price lock and resume Two-Way Auto-Peg" onclick="resumeActiveTradePeg('${t.trade_id}')">Auto</button>
             ${(t.buy_unfilled_qty == null || t.buy_unfilled_qty > 0) ? `<button type="button" class="mm-btn-stop-buy" id="btnStopBuy_${t.trade_id}" title="Cancel BUY order and stop acquiring lots; continue selling held inventory" onclick="stopBuyingActiveTrade('${t.trade_id}')">Stop Buying</button>` : ''}
             <button type="button" class="mm-btn-cancel" onclick="cancelActiveTrade('${t.trade_id}')">Stop</button>
             <button type="button" class="mm-btn-logs-link" id="btnLogs_${t.trade_id}" title="View real-time execution logs for this trade" onclick="openLiveLogsForTrade('${t.trade_id}')">Logs</button>
@@ -1813,6 +1819,116 @@ async function stopBuyingActiveTrade(tradeId) {
   }
 }
 window.stopBuyingActiveTrade = stopBuyingActiveTrade;
+
+let mmAddLotsActiveTrade = null;
+
+/**
+ * Opens the + Add Lots (Average Down) modal for an active MM trade cycle
+ */
+function openAddLotsModal(tradeId) {
+  const trade = (mmActiveTradesCache || []).find(t => t.trade_id === tradeId);
+  if (!trade) {
+    showToast('Active trade not found', 'error');
+    return;
+  }
+  mmAddLotsActiveTrade = trade;
+
+  const modal = document.getElementById('mmAddLotsModal');
+  if (!modal) return;
+
+  const held = Math.max(0, (trade.buy_filled_qty || 0) - (trade.sell_filled_qty || 0));
+  const avgCost = trade.buy_fill_price ? `$${Number(trade.buy_fill_price).toFixed(2)}` : '--';
+  const curBid = trade.current_bid != null ? Number(trade.current_bid) : null;
+  const curAsk = trade.current_ask != null ? Number(trade.current_ask) : null;
+  const tick = Number(trade.tick_size || 0.1);
+
+  document.getElementById('mmAddLotsSubtitle').textContent = `${trade.symbol} · [${(trade.account || 'sub').toUpperCase()}]`;
+  document.getElementById('mmAddLotsCurHeld').textContent = `${held} lots`;
+  document.getElementById('mmAddLotsCurCost').textContent = avgCost;
+  document.getElementById('mmAddLotsMarket').textContent = `${curBid != null ? '$' + curBid.toFixed(2) : '--'} / ${curAsk != null ? '$' + curAsk.toFixed(2) : '--'}`;
+  document.getElementById('mmAddLotsCurSell').textContent = trade.sell_limit_price ? `$${Number(trade.sell_limit_price).toFixed(2)}` : '--';
+
+  const inpQty = document.getElementById('mmAddLotsInpQty');
+  const inpPrice = document.getElementById('mmAddLotsInpPrice');
+  if (inpQty) inpQty.value = Math.max(1, Number(trade.size || 1));
+  if (inpPrice) {
+    inpPrice.step = tick;
+    let suggested = '';
+    if (curBid && curAsk && curBid + tick < curAsk) {
+      suggested = (curBid + tick).toFixed(tick < 0.1 ? 2 : 1);
+    } else if (curBid) {
+      suggested = curBid.toFixed(tick < 0.1 ? 2 : 1);
+    }
+    inpPrice.value = suggested;
+  }
+
+  updateAddLotsPreview();
+  modal.style.display = 'flex';
+}
+window.openAddLotsModal = openAddLotsModal;
+
+function closeAddLotsModal() {
+  const modal = document.getElementById('mmAddLotsModal');
+  if (modal) modal.style.display = 'none';
+  mmAddLotsActiveTrade = null;
+}
+window.closeAddLotsModal = closeAddLotsModal;
+
+function updateAddLotsPreview() {
+  const el = document.getElementById('mmAddLotsPreviewText');
+  if (!el || !mmAddLotsActiveTrade) return;
+  const trade = mmAddLotsActiveTrade;
+  const held = Math.max(0, (trade.buy_filled_qty || 0) - (trade.sell_filled_qty || 0));
+  const curCost = Number(trade.buy_fill_price || trade.buy_limit_price || 0);
+  const addQty = Math.max(1, parseInt(document.getElementById('mmAddLotsInpQty')?.value || '1', 10) || 1);
+  const addPrice = parseFloat(document.getElementById('mmAddLotsInpPrice')?.value || trade.current_bid || curCost || 0) || 0;
+
+  const newTotal = held + addQty;
+  const newAvg = newTotal > 0 ? ((curCost * held) + (addPrice * addQty)) / newTotal : addPrice;
+  el.textContent = `${newTotal} lots total | New Avg Cost ≈ $${newAvg.toFixed(3)}`;
+}
+window.updateAddLotsPreview = updateAddLotsPreview;
+
+async function submitAddLots() {
+  if (!mmAddLotsActiveTrade) return;
+  const tradeId = mmAddLotsActiveTrade.trade_id;
+  const extraLots = parseInt(document.getElementById('mmAddLotsInpQty')?.value || '0', 10);
+  const rawPrice = (document.getElementById('mmAddLotsInpPrice')?.value || '').trim();
+  const limitPrice = rawPrice !== '' ? parseFloat(rawPrice) : null;
+
+  if (!extraLots || extraLots < 1) {
+    showToast('Enter extra lots >= 1', 'error');
+    return;
+  }
+  if (limitPrice !== null && (isNaN(limitPrice) || limitPrice <= 0)) {
+    showToast('Enter a valid BUY limit price > 0', 'error');
+    return;
+  }
+
+  const btn = document.getElementById('btnSubmitAddLots');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerText = 'Placing...';
+  }
+  try {
+    const res = await ApiService.addMMLots(tradeId, extraLots, limitPrice);
+    if (res && res.success) {
+      showToast(`➕ Added +${extraLots} lots BUY @ $${res.limit_price}`, 'success');
+      closeAddLotsModal();
+      await pollActiveMmTrades();
+    } else {
+      showToast(`Add Lots failed: ${res?.error || 'Unknown error'}`, 'error');
+    }
+  } catch (e) {
+    showToast(`Error: ${e.message}`, 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerText = '➕ Place BUY Order';
+    }
+  }
+}
+window.submitAddLots = submitAddLots;
 
 /**
  * Cancels an active trade and squares off any open position at market order

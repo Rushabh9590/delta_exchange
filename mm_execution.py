@@ -377,16 +377,21 @@ class MMTradeCycle:
             if increment > 0:
                 if oid:
                     self._order_fills_map[oid] = this_order_filled
+                prev_held = max(0, self.buy_filled_qty - self.sell_filled_qty)
                 self.buy_filled_qty += int(increment)
                 self.buy_unfilled_qty = max(0, self.total_size - self.buy_filled_qty)
                 if avg_fill > 0:
-                    if self.buy_fill_price and self.buy_filled_qty > int(increment):
-                        prev_qty = self.buy_filled_qty - int(increment)
-                        self.buy_fill_price = ((self.buy_fill_price * prev_qty) + (avg_fill * increment)) / self.buy_filled_qty
+                    if self.buy_fill_price and prev_held > 0:
+                        self.buy_fill_price = ((self.buy_fill_price * prev_held) + (avg_fill * increment)) / (prev_held + int(increment))
                     else:
                         self.buy_fill_price = avg_fill
                     self.weighted_buy_price = self.buy_fill_price
+                    self.cost_to_cost_price, _, _, _ = self.calculate_cost_to_cost_price(self.buy_fill_price)
                 self.buy_fill_time = datetime.now(timezone.utc).isoformat()
+
+                # If a SELL exit order is already active (e.g. averaging down), sync its size & price immediately
+                if self.sell_order_id is not None:
+                    threading.Thread(target=self._sync_sell_order_after_averaging, args=(int(increment), avg_fill), daemon=True).start()
 
                 if self.buy_filled_qty >= self.total_size or unfilled == 0 or state == "closed":
                     if unfilled == 0 or state == "closed":
@@ -1359,6 +1364,210 @@ class MMTradeCycle:
                 return {"success": False, "error": str(e)}
 
         return {"success": False, "error": f"No active open order matching side '{target_side or 'any'}' in current state '{self.state}' to update."}
+
+    def _sync_sell_order_after_averaging(self, added_qty: int = 0, fill_price: float = 0.0):
+        """
+        Recalculates Cost-to-Cost floor and replaces/updates the active SELL exit order
+        so its size matches all held inventory and its price reflects the new averaged cost.
+        """
+        with self._edit_lock:
+            if self.stop_requested or not self.is_running or self.state in ("COMPLETED_PROFIT", "COMPLETED_COST", "CANCELLED", "ERROR"):
+                return
+            open_inv = max(0, self.buy_filled_qty - self.sell_filled_qty)
+            if open_inv <= 0:
+                return
+
+            self.size = open_inv
+            self.sell_unfilled_qty = open_inv
+            if self.buy_fill_price:
+                self.cost_to_cost_price, _, _, _ = self.calculate_cost_to_cost_price(self.buy_fill_price)
+
+            cur_ask = self.get_external_best_ask() or self.competitor_ask
+            base_floor = self.cost_to_cost_price or 0.0
+            if cur_ask and base_floor > 0 and cur_ask > base_floor:
+                raw_target = max(base_floor, cur_ask - self.tick_size)
+            elif cur_ask and base_floor <= 0:
+                raw_target = cur_ask - self.tick_size
+            else:
+                raw_target = base_floor if base_floor > 0 else (self.sell_limit_price or cur_ask or 0.0)
+
+            new_sell_price = align_price(raw_target, self.tick_size)
+            if new_sell_price <= 0:
+                return
+
+            # Cancel existing open sell order before placing updated size & price
+            old_sell_id = self.sell_order_id
+            if old_sell_id:
+                self._cancelling_for_reprice = True
+                try:
+                    self.client.cancel_order(product_id=self.product_id, order_id=int(old_sell_id))
+                except Exception:
+                    pass
+                finally:
+                    self._cancelling_for_reprice = False
+                self.sell_order_id = None
+                self.sell_placed_qty = 0
+
+            # Place updated reduce-only SELL order for full held inventory
+            new_sell_res = None
+            try:
+                new_sell_res = self.client.place_order(
+                    product_id=self.product_id,
+                    size=int(open_inv),
+                    side="sell",
+                    limit_price=str(new_sell_price),
+                    order_type=OrderType.LIMIT,
+                    time_in_force=TimeInForce.GTC,
+                    post_only="true",
+                    reduce_only="true"
+                )
+            except Exception as e_po:
+                if "post_only" in str(e_po).lower() or "cross" in str(e_po).lower():
+                    try:
+                        new_sell_res = self.client.place_order(
+                            product_id=self.product_id,
+                            size=int(open_inv),
+                            side="sell",
+                            limit_price=str(new_sell_price),
+                            order_type=OrderType.LIMIT,
+                            time_in_force=TimeInForce.GTC,
+                            post_only="false",
+                            reduce_only="true"
+                        )
+                    except Exception as e_fb:
+                        self.log(f"[AVERAGE DOWN] Warning: Failed to update SELL exit order: {e_fb}")
+                        return
+                else:
+                    self.log(f"[AVERAGE DOWN] Warning: Failed to update SELL exit order: {e_po}")
+                    return
+
+            if new_sell_res and isinstance(new_sell_res, dict) and new_sell_res.get("id"):
+                self.sell_order_id = new_sell_res.get("id")
+                self.sell_placed_qty = int(open_inv)
+                self.sell_unfilled_qty = int(open_inv)
+                self.sell_limit_price = new_sell_price
+                self.manual_sell_override = False
+                self.manual_sell_price = None
+                self.sell_fill_event.clear()
+                if self.private_ws and self.sell_order_id:
+                    self.private_ws.add_order_listener(self.sell_order_id, self._on_sell_order_update)
+                self.state = "DUAL_ACTIVE" if (self.buy_order_id and self.buy_unfilled_qty > 0) else "SELL_OPEN"
+                self.sell_peg_status = f"FLOATING_ASK_{new_sell_price}"
+                self.log(
+                    f"[AVERAGE DOWN] +{added_qty} lots filled @ {fill_price} | Total Held: {open_inv} lots | "
+                    f"New Avg Cost: {self.buy_fill_price:.4f} | New Cost Floor: {self.cost_to_cost_price} | "
+                    f"Updated SELL exit to {open_inv} lots @ {new_sell_price} (Order #{self.sell_order_id})"
+                )
+                self._persist_state()
+
+    def add_lots(self, extra_lots: int, limit_price: float = None) -> dict:
+        """
+        Adds extra BUY lots to an active MM trade cycle to average down the entry cost.
+        When filled, automatically increases SELL exit lot size and lowers Cost-to-Cost / SELL target.
+        """
+        if self.stop_requested or not self.is_running or self.state in ("COMPLETED_PROFIT", "COMPLETED_COST", "CANCELLED", "ERROR"):
+            return {"success": False, "error": f"Trade is not active ({self.state})"}
+
+        try:
+            extra_qty = int(extra_lots)
+        except (ValueError, TypeError):
+            return {"success": False, "error": "Invalid lot quantity"}
+        if extra_qty < 1:
+            return {"success": False, "error": "Lot quantity must be >= 1"}
+
+        ext_bid = self.get_external_best_bid()
+        ext_ask = self.get_external_best_ask()
+        if limit_price is not None and float(limit_price) > 0:
+            target_buy = align_price(float(limit_price), self.tick_size)
+        elif ext_bid and ext_ask and (ext_bid + self.tick_size) < ext_ask:
+            target_buy = align_price(ext_bid + self.tick_size, self.tick_size)
+        elif ext_bid:
+            target_buy = align_price(ext_bid, self.tick_size)
+        else:
+            target_buy = align_price(self.buy_limit_price or self.buy_fill_price or 0, self.tick_size)
+
+        if target_buy <= 0:
+            return {"success": False, "error": "Unable to determine valid BUY limit price"}
+
+        with self._edit_lock:
+            # If a BUY order is already open, cancel it and place a combined BUY order
+            existing_buy_id = self.buy_order_id
+            new_buy_qty = int(self.buy_unfilled_qty or 0) + extra_qty
+            if existing_buy_id:
+                self._is_replacing_order = True
+                try:
+                    self.client.cancel_order(product_id=self.product_id, order_id=int(existing_buy_id))
+                except Exception:
+                    pass
+                finally:
+                    self._is_replacing_order = False
+                self.buy_order_id = None
+
+            buy_res = None
+            try:
+                buy_res = self.client.place_order(
+                    product_id=self.product_id,
+                    size=new_buy_qty,
+                    side="buy",
+                    limit_price=str(target_buy),
+                    order_type=OrderType.LIMIT,
+                    time_in_force=TimeInForce.GTC,
+                    post_only="true"
+                )
+            except Exception as e_po:
+                if "post_only" in str(e_po).lower() or "cross" in str(e_po).lower():
+                    try:
+                        buy_res = self.client.place_order(
+                            product_id=self.product_id,
+                            size=new_buy_qty,
+                            side="buy",
+                            limit_price=str(target_buy),
+                            order_type=OrderType.LIMIT,
+                            time_in_force=TimeInForce.GTC,
+                            post_only="false"
+                        )
+                    except Exception as e_fb:
+                        return {"success": False, "error": str(e_fb)}
+                else:
+                    return {"success": False, "error": str(e_po)}
+
+            new_oid = buy_res.get("id") if isinstance(buy_res, dict) else None
+            if not new_oid:
+                return {"success": False, "error": f"Exchange did not return order ID: {buy_res}"}
+
+            self.total_size += extra_qty
+            self.buy_order_id = new_oid
+            self.buy_placed_qty = new_buy_qty
+            self.buy_unfilled_qty = new_buy_qty
+            self.buy_limit_price = target_buy
+            self.buy_fill_event.clear()
+
+            if limit_price is not None and float(limit_price) > 0:
+                if self.max_entry_price and target_buy > self.max_entry_price:
+                    self.max_entry_price = target_buy
+            self.manual_buy_override = False
+            self.manual_buy_price = None
+
+            if self.sell_order_id:
+                self.state = "DUAL_ACTIVE"
+            else:
+                self.state = "BUY_OPEN"
+
+            if self.private_ws and self.buy_order_id:
+                self.private_ws.add_order_listener(self.buy_order_id, self._on_buy_order_update)
+
+            self.log(
+                f"[ADD LOTS] Placed BUY +{extra_qty} lots (Total open BUY: {new_buy_qty} lots) @ ${target_buy} "
+                f"(Order #{self.buy_order_id}) to average down!"
+            )
+            self._persist_state()
+            return {
+                "success": True,
+                "order_id": self.buy_order_id,
+                "extra_lots": extra_qty,
+                "open_buy_qty": new_buy_qty,
+                "limit_price": target_buy
+            }
 
     def resume_auto_peg(self, side: str = None) -> dict:
         """Resumes automatic pegging by clearing manual price overrides."""
@@ -2534,10 +2743,10 @@ class MMTradeCycle:
         self.competitor_bid = comp_bid
         self.competitor_ask = comp_ask
 
-        # If user manually set buy price, DO NOT auto-peg to competitor bids!
-        if getattr(self, "manual_buy_override", False) and getattr(self, "manual_buy_price", None) is not None:
-            self.buy_peg_status = f"MANUAL_PRICE_{self.manual_buy_price}"
-            return
+        # If user manually set buy price, treat it as an upper ceiling (never chase above manual_buy_price),
+        # while still allowing Two-Way Bid Peg to retreat DOWN if competitor bids drop below it.
+        is_manual_buy = getattr(self, "manual_buy_override", False) and getattr(self, "manual_buy_price", None) is not None
+        manual_buy_cap = float(self.manual_buy_price) if is_manual_buy else None
 
         # Live 60% Spread Retention Calculation:
         # Reference spread is the live spread between live ask and our entry anchor (or initial market spread)
@@ -2583,15 +2792,18 @@ class MMTradeCycle:
                 ideal_buy = live_max_ceiling
 
             # -----------------------------------------------------------------
-            # SPREAD GUARD CHECK 3: Max Entry Ceiling & Chase Cap Guard
+            # SPREAD GUARD CHECK 3: Max Entry Ceiling, Manual Cap & Chase Cap Guard
             # -----------------------------------------------------------------
             effective_ceiling = min(self.max_entry_price, live_max_ceiling) if (self.max_entry_price and live_max_ceiling) else (self.max_entry_price or live_max_ceiling)
+            if manual_buy_cap is not None:
+                effective_ceiling = min(effective_ceiling, manual_buy_cap) if effective_ceiling else manual_buy_cap
             if effective_ceiling and ideal_buy > effective_ceiling:
                 if self.buy_peg_status != "GUARD_MAX_ENTRY_REACHED":
                     self.buy_peg_status = "GUARD_MAX_ENTRY_REACHED"
+                    cap_label = f"Manual Cap ({effective_ceiling})" if (manual_buy_cap is not None and effective_ceiling == manual_buy_cap) else f"60% Spread Ceiling ({effective_ceiling})"
                     self.log(
                         f"[60% SPREAD GUARD] Competitor bid {comp_bid} requires outbid to {ideal_buy}, "
-                        f"which exceeds 60% Spread Ceiling ({effective_ceiling}). Chasing capped at {effective_ceiling}."
+                        f"which exceeds {cap_label}. Chasing capped at {effective_ceiling}."
                     )
                 ideal_buy = effective_ceiling
 
@@ -3014,6 +3226,42 @@ class MMTradeCycle:
                     if self.sell_fill_price is not None:
                         return
 
+                # If user added lots while in sell monitor phase, peg & poll the active BUY order too
+                if self.buy_order_id and self.buy_unfilled_qty > 0:
+                    try:
+                        b_oid = int(self.buy_order_id)
+                        b_ord = self.client.get_order_by_id(b_oid)
+                        b_state = b_ord.get("state")
+                        b_unfilled = float(b_ord.get("unfilled_size", 0) or 0)
+                        b_sz = float(b_ord.get("size") or self.buy_placed_qty or self.buy_unfilled_qty)
+                        b_this_filled = max(0.0, b_sz - b_unfilled)
+                        b_avg = float(b_ord.get("average_fill_price") or self.buy_limit_price or 0.0)
+                        b_prev = self._order_fills_map.get(b_oid, 0.0)
+                        b_inc = max(0.0, b_this_filled - b_prev)
+                        if b_inc > 0:
+                            self._order_fills_map[b_oid] = b_this_filled
+                            prev_held = max(0, self.buy_filled_qty - self.sell_filled_qty)
+                            self.buy_filled_qty += int(b_inc)
+                            self.buy_unfilled_qty = max(0, self.total_size - self.buy_filled_qty)
+                            if b_avg > 0:
+                                if self.buy_fill_price and prev_held > 0:
+                                    self.buy_fill_price = ((self.buy_fill_price * prev_held) + (b_avg * b_inc)) / (prev_held + int(b_inc))
+                                else:
+                                    self.buy_fill_price = b_avg
+                                self.weighted_buy_price = self.buy_fill_price
+                                self.cost_to_cost_price, _, _, _ = self.calculate_cost_to_cost_price(self.buy_fill_price)
+                            if b_unfilled == 0 or b_state == "closed":
+                                self.buy_order_id = None
+                                self.buy_unfilled_qty = 0
+                            self._sync_sell_order_after_averaging(int(b_inc), b_avg)
+                        elif b_state in ("closed", "cancelled"):
+                            self.buy_order_id = None
+                            self.buy_unfilled_qty = 0
+                    except Exception:
+                        pass
+                    if self.buy_order_id and self.buy_unfilled_qty > 0:
+                        self._peg_buy_order(time.time())
+
                 try:
                     oid = int(self.sell_order_id)
                     order = self.client.get_order_by_id(oid)
@@ -3339,7 +3587,16 @@ class DeltaMMEngine:
         cycle = self.get_cycle(trade_id)
         if not cycle:
             return {"success": False, "error": f"Trade {trade_id} not found."}
-        res = cycle.upload_limit_price(new_price, side=side, is_manual=True)
+        res = cycle.upload_limit_price(new_price, side=side, is_manual=False)
+        if res.get("success"):
+            if res.get("side") == "buy":
+                cycle.manual_buy_override = False
+                cycle.manual_buy_price = None
+                if cycle.max_entry_price and res.get("new_price", 0) > cycle.max_entry_price:
+                    cycle.max_entry_price = res["new_price"]
+            elif res.get("side") == "sell":
+                cycle.manual_sell_override = False
+                cycle.manual_sell_price = None
         save_all_trades_state(self.active_cycles, self.history_cycles)
         return res
 
@@ -3356,6 +3613,14 @@ class DeltaMMEngine:
         if not cycle:
             return {"success": False, "error": f"Trade {trade_id} not found."}
         res = cycle.stop_buying()
+        save_all_trades_state(self.active_cycles, self.history_cycles)
+        return res
+
+    def add_lots(self, trade_id: str, extra_lots: int, limit_price: float = None) -> dict:
+        cycle = self.get_cycle(trade_id)
+        if not cycle:
+            return {"success": False, "error": f"Trade {trade_id} not found."}
+        res = cycle.add_lots(extra_lots, limit_price=limit_price)
         save_all_trades_state(self.active_cycles, self.history_cycles)
         return res
 

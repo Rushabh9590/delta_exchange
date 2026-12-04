@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/static/css/positions.css?v=3.6.0" />
   <link rel="stylesheet" href="/static/css/multileg.css?v=2.9.0" />
   <link rel="stylesheet" href="/static/css/optionchain.css?v=3.7.0" />
-  <link rel="stylesheet" href="/static/css/mm_strikes.css?v=4.0.1" />
+  <link rel="stylesheet" href="/static/css/mm_strikes.css?v=4.1.0" />
   <link rel="stylesheet" href="/static/css/option_order_modal.css?v=3.7.0" />
 </head>
 
@@ -1397,7 +1397,70 @@
     </div>
   </div>
 
+  <!-- Add Lots / Average Down Modal for Active MM Trade -->
+  <div class="modal-overlay" id="mmAddLotsModal"
+    style="display: none; align-items: center; justify-content: center; z-index: 10001; position: fixed; inset: 0; background: rgba(0,0,0,0.78); backdrop-filter: blur(5px); padding: 12px;"
+    onclick="if(event.target === this) closeAddLotsModal()">
+    <div class="modal-card"
+      style="max-width: 440px; width: 94%; background: #131722; border: 1px solid #38bdf8; border-radius: 12px; padding: 18px 20px; box-shadow: 0 16px 48px rgba(0,0,0,0.85); display: flex; flex-direction: column; gap: 14px;">
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 10px;">
+        <div>
+          <div style="font-size: 1rem; font-weight: 800; color: #38bdf8;">➕ Add Lots (Average Down)</div>
+          <div id="mmAddLotsSubtitle" style="font-size: 0.78rem; color: #94a3b8; font-family: monospace; margin-top: 2px;">--</div>
+        </div>
+        <button type="button" onclick="closeAddLotsModal()" style="background: none; border: none; color: #94a3b8; font-size: 1.4rem; cursor: pointer; line-height: 1;">&times;</button>
+      </div>
 
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; background: rgba(15, 23, 42, 0.7); padding: 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.07); font-size: 0.78rem;">
+        <div>
+          <span style="color: #94a3b8;">Current Held Lots:</span>
+          <div id="mmAddLotsCurHeld" style="color: #fff; font-weight: 700; font-family: monospace;">--</div>
+        </div>
+        <div>
+          <span style="color: #94a3b8;">Current Avg Cost:</span>
+          <div id="mmAddLotsCurCost" style="color: #38bdf8; font-weight: 700; font-family: monospace;">--</div>
+        </div>
+        <div>
+          <span style="color: #94a3b8;">Market Bid / Ask:</span>
+          <div id="mmAddLotsMarket" style="color: #10b981; font-weight: 700; font-family: monospace;">--</div>
+        </div>
+        <div>
+          <span style="color: #94a3b8;">Current SELL Target:</span>
+          <div id="mmAddLotsCurSell" style="color: #fbbf24; font-weight: 700; font-family: monospace;">--</div>
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+        <div>
+          <label style="display: block; font-size: 0.75rem; color: #cbd5e1; font-weight: 600; margin-bottom: 4px;">Extra Lots to Buy:</label>
+          <input type="number" min="1" step="1" id="mmAddLotsInpQty" value="1" oninput="updateAddLotsPreview()"
+            style="width: 100%; background: #0b0e14; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 8px 10px; color: #fff; font-family: monospace; font-size: 0.95rem;" />
+        </div>
+        <div>
+          <label style="display: block; font-size: 0.75rem; color: #cbd5e1; font-weight: 600; margin-bottom: 4px;">BUY Limit Price ($):</label>
+          <input type="number" step="0.01" min="0" id="mmAddLotsInpPrice" placeholder="Auto (Best Bid + Tick)" oninput="updateAddLotsPreview()"
+            style="width: 100%; background: #0b0e14; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 8px 10px; color: #fff; font-family: monospace; font-size: 0.95rem;" />
+        </div>
+      </div>
+
+      <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 8px; padding: 10px; font-size: 0.76rem; color: #cbd5e1;">
+        <div style="font-weight: 700; color: #10b981; margin-bottom: 4px;">📊 Projected After Fill:</div>
+        <div id="mmAddLotsPreviewText" style="font-family: monospace; color: #fff;">--</div>
+        <div style="font-size: 0.7rem; color: #94a3b8; margin-top: 4px;">Once filled, your SELL exit lot size, Cost Floor, and SELL price will update automatically.</div>
+      </div>
+
+      <div style="display: flex; gap: 10px;">
+        <button type="button" onclick="closeAddLotsModal()"
+          style="flex: 1; background: rgba(255,255,255,0.08); color: #cbd5e1; font-weight: 700; padding: 9px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.12); cursor: pointer;">
+          Cancel
+        </button>
+        <button type="button" id="btnSubmitAddLots" onclick="submitAddLots()"
+          style="flex: 2; background: #38bdf8; color: #0b0e14; font-weight: 800; padding: 9px; border-radius: 6px; border: none; cursor: pointer;">
+          ➕ Place BUY Order
+        </button>
+      </div>
+    </div>
+  </div>
 
   <!-- Margin Mode Switcher Modal -->
   <div class="modal-overlay" id="marginModeModal">
@@ -1848,12 +1911,12 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Modular Scripts Execution in Dependency Order -->
-  <script src="/static/js/api.js?v=4.0.0"></script>
+  <script src="/static/js/api.js?v=4.1.0"></script>
   <script src="/static/js/positions.js?v=3.6.0"></script>
   <script src="/static/js/multileg.js?v=3.4.1"></script>
   <script src="/static/js/option_order_modal.js?v=3.7.0"></script>
   <script src="/static/js/optionchain.js?v=3.7.0"></script>
-  <script src="/static/js/mm_strikes.js?v=4.0.1"></script>
+  <script src="/static/js/mm_strikes.js?v=4.1.0"></script>
   <script src="/static/js/app.js?v=3.6.0"></script>
 </body>
 
