@@ -2009,7 +2009,16 @@ async function loadMmCycleDetails(tradeId) {
     if (fills.length > 0) {
       const rowsHtml = fills.map(f => {
         const isBuy = (f.side || '').toUpperCase() === 'BUY';
-        const timeStr = f.timestamp ? new Date(f.timestamp).toLocaleTimeString() : '--';
+        const timeStr = f.timestamp
+          ? new Date(f.timestamp).toLocaleString('en-IN', {
+              day: '2-digit',
+              month: 'short',
+              year: '2-digit',
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit'
+            })
+          : '--';
         const pnlStr = (!isBuy && f.pnl) ? `${f.pnl >= 0 ? '+' : ''}$${Number(f.pnl).toFixed(5)}` : '--';
         const pnlColor = (!isBuy && f.pnl) ? (f.pnl >= 0 ? '#10b981' : '#f43f5e') : '#94a3b8';
         return `
