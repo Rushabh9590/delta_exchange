@@ -1788,6 +1788,18 @@ def cancel_all_market_making_trades():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+def _read_log_tail_lines(file_path: Path, max_bytes: int = 2 * 1024 * 1024) -> list:
+    """Reads lines from a log file, seeking to the last `max_bytes` if max_bytes > 0."""
+    with open(file_path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        size = f.tell()
+        if max_bytes > 0 and size > max_bytes:
+            f.seek(size - max_bytes)
+            f.readline()  # discard partial first line
+        raw = f.read()
+    return [ln.strip() for ln in raw.decode("utf-8", errors="replace").splitlines() if ln.strip()]
+
+
 def collect_all_mm_logs(trade_filter: str = "ALL", search_query: str = "", limit: int = 1000):
     """
     Collects, deduplicates, and chronologically orders MM trade logs from:
@@ -1985,14 +1997,14 @@ def collect_all_mm_logs(trade_filter: str = "ALL", search_query: str = "", limit
             except Exception:
                 pass
 
-    # 3. logs/python.log (and rotated backup python.log.1)
+    # 3. logs/python.log (tail last 2MB when limit > 0 to avoid multi-second reads on large production logs)
+    py_tail_bytes = (2 * 1024 * 1024) if limit > 0 else 0
     for py_f in [BASE_DIR / "logs" / "python.log.1", BASE_DIR / "logs" / "python.log"]:
         if py_f.exists():
             try:
-                with open(py_f, "r", encoding="utf-8", errors="replace") as f:
-                    for line in f:
-                        if "[MM-" in line:
-                            _ingest(line)
+                for line in _read_log_tail_lines(py_f, max_bytes=py_tail_bytes):
+                    if "[MM-" in line:
+                        _ingest(line)
             except Exception:
                 pass
 
@@ -2122,21 +2134,26 @@ def get_system_logs():
         search_query = (request.args.get("search") or "").strip()
         trade_filter = (request.args.get("trade_id") or "ALL").strip()
 
-        # 1. MM trade logs (active + historical across all runs)
-        mm_items, trades_list, total_mm_count = collect_all_mm_logs(
-            trade_filter=trade_filter,
-            search_query=search_query,
-            limit=limit
-        )
+        # 1. MM trade logs (only when source is 'mm' or 'all')
+        if source in ("mm", "all"):
+            mm_items, trades_list, total_mm_count = collect_all_mm_logs(
+                trade_filter=trade_filter,
+                search_query=search_query,
+                limit=limit
+            )
+        else:
+            mm_items, trades_list, total_mm_count = [], [], 0
 
-        # 2. Server console logs (from logs/python.log or in-memory stdout wrapper)
+        tail_bytes = (2 * 1024 * 1024) if limit > 0 else 0
+
+        # 2. Server console logs (only when source is 'server' or 'all')
         server_logs = []
-        py_log_path = BASE_DIR / "logs" / "python.log"
         total_server_lines = 0
-        if py_log_path.exists():
-            try:
-                with open(py_log_path, "r", encoding="utf-8", errors="replace") as f:
-                    all_lines = [line.strip() for line in f if line.strip()]
+        if source in ("server", "all"):
+            py_log_path = BASE_DIR / "logs" / "python.log"
+            if py_log_path.exists():
+                try:
+                    all_lines = _read_log_tail_lines(py_log_path, max_bytes=tail_bytes)
                     total_server_lines = len(all_lines)
                     if search_query:
                         sq = search_query.lower()
@@ -2145,28 +2162,28 @@ def get_system_logs():
                         server_logs = all_lines[-limit:]
                     else:
                         server_logs = all_lines[-50000:]
-            except Exception:
-                pass
+                except Exception:
+                    pass
 
-        if not server_logs and hasattr(sys.stdout, "get_lines"):
-            all_lines = sys.stdout.get_lines(count=15000)
-            total_server_lines = len(all_lines)
-            if search_query:
-                sq = search_query.lower()
-                all_lines = [l for l in all_lines if sq in l.lower()]
-            if limit > 0:
-                server_logs = all_lines[-limit:]
-            else:
-                server_logs = all_lines
+            if not server_logs and hasattr(sys.stdout, "get_lines"):
+                all_lines = sys.stdout.get_lines(count=15000)
+                total_server_lines = len(all_lines)
+                if search_query:
+                    sq = search_query.lower()
+                    all_lines = [l for l in all_lines if sq in l.lower()]
+                if limit > 0:
+                    server_logs = all_lines[-limit:]
+                else:
+                    server_logs = all_lines
 
-        # 3. Cloudflare tunnel logs
+        # 3. Cloudflare tunnel logs (only when source is 'tunnel' or 'all')
         tunnel_logs = []
-        tunnel_path = BASE_DIR / "logs" / "tunnel.log"
         total_tunnel_lines = 0
-        if tunnel_path.exists():
-            try:
-                with open(tunnel_path, "r", encoding="utf-8", errors="replace") as f:
-                    all_lines = [line.strip() for line in f if line.strip()]
+        if source in ("tunnel", "all"):
+            tunnel_path = BASE_DIR / "logs" / "tunnel.log"
+            if tunnel_path.exists():
+                try:
+                    all_lines = _read_log_tail_lines(tunnel_path, max_bytes=tail_bytes)
                     total_tunnel_lines = len(all_lines)
                     if search_query:
                         sq = search_query.lower()
@@ -2175,8 +2192,8 @@ def get_system_logs():
                         tunnel_logs = all_lines[-limit:]
                     else:
                         tunnel_logs = all_lines[-10000:]
-            except Exception:
-                pass
+                except Exception:
+                    pass
 
         tunnel_url = None
         url_file = BASE_DIR / "logs" / "latest_tunnel_url.txt"

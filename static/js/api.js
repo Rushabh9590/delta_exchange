@@ -13,7 +13,7 @@
     const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
     const customTimeout = opts.timeoutMs;
     delete opts.timeoutMs;
-    const timeoutMs = customTimeout || (urlStr.includes('/api/mm/strikes') || urlStr.includes('/api/options/chain') ? 25000 : 10000);
+    const timeoutMs = customTimeout || (urlStr.includes('/api/mm/strikes') || urlStr.includes('/api/options/chain') || urlStr.includes('/api/system/logs') ? 25000 : 10000);
     if (!opts.credentials) {
       opts.credentials = 'include';
     }
