@@ -1878,15 +1878,53 @@ def collect_all_mm_logs(trade_filter: str = "ALL", search_query: str = "", limit
             "text": normalized_text
         }
 
-    # 1. State file & memory
+    # 1. State file & memory (copy references quickly under lock, do not hold lock during regex parsing)
     try:
         with mm_engine._lock:
-            for tid, cycle in mm_engine.active_cycles.items():
+            active_snapshot = list(mm_engine.active_cycles.items())
+            history_snapshot = list(mm_engine.history_cycles)
+
+        for tid, cycle in active_snapshot:
+            short = tid.split("_")[-1] if "_" in tid else tid[-6:]
+            canonical_map[short] = tid
+            canonical_map[tid] = tid
+
+            created_at = getattr(cycle, "created_at", None)
+            ts = 0.0
+            if created_at:
+                try:
+                    ts = datetime.fromisoformat(str(created_at).replace("Z", "+00:00")).timestamp()
+                except Exception:
+                    pass
+            if ts == 0.0:
+                m = re.match(r"mm_(\d{10})_", tid)
+                if m:
+                    ts = float(m.group(1))
+
+            c_state = getattr(cycle, "state", "ACTIVE")
+            c_running = getattr(cycle, "is_running", True)
+            is_active = c_running and c_state not in ("COMPLETED_PROFIT", "COMPLETED_COST", "CANCELLED", "ERROR", "REJECTED_MAX_OI")
+
+            trades_metadata[tid] = {
+                "trade_id": tid,
+                "symbol": cycle.symbol,
+                "status": "active" if is_active else "history",
+                "state": c_state,
+                "realized_pnl": float(getattr(cycle, "realized_pnl", 0.0) or 0.0),
+                "created_at": str(created_at) if created_at else None,
+                "sort_timestamp": ts
+            }
+            for l in list(getattr(cycle, "logs", [])):
+                _ingest(l, default_tid=tid, default_sym=cycle.symbol, status="active" if is_active else "history")
+
+        for h in history_snapshot:
+            tid = h.get("trade_id", "")
+            sym = h.get("symbol", "")
+            if tid:
                 short = tid.split("_")[-1] if "_" in tid else tid[-6:]
                 canonical_map[short] = tid
                 canonical_map[tid] = tid
-
-                created_at = getattr(cycle, "created_at", None)
+                created_at = h.get("created_at")
                 ts = 0.0
                 if created_at:
                     try:
@@ -1898,53 +1936,18 @@ def collect_all_mm_logs(trade_filter: str = "ALL", search_query: str = "", limit
                     if m:
                         ts = float(m.group(1))
 
-                c_state = getattr(cycle, "state", "ACTIVE")
-                c_running = getattr(cycle, "is_running", True)
-                is_active = c_running and c_state not in ("COMPLETED_PROFIT", "COMPLETED_COST", "CANCELLED", "ERROR", "REJECTED_MAX_OI")
-
-                trades_metadata[tid] = {
-                    "trade_id": tid,
-                    "symbol": cycle.symbol,
-                    "status": "active" if is_active else "history",
-                    "state": c_state,
-                    "realized_pnl": float(getattr(cycle, "realized_pnl", 0.0) or 0.0),
-                    "created_at": str(created_at) if created_at else None,
-                    "sort_timestamp": ts
-                }
-                for l in getattr(cycle, "logs", []):
-                    _ingest(l, default_tid=tid, default_sym=cycle.symbol, status="active" if is_active else "history")
-
-            for h in mm_engine.history_cycles:
-                tid = h.get("trade_id", "")
-                sym = h.get("symbol", "")
-                if tid:
-                    short = tid.split("_")[-1] if "_" in tid else tid[-6:]
-                    canonical_map[short] = tid
-                    canonical_map[tid] = tid
-                    created_at = h.get("created_at")
-                    ts = 0.0
-                    if created_at:
-                        try:
-                            ts = datetime.fromisoformat(str(created_at).replace("Z", "+00:00")).timestamp()
-                        except Exception:
-                            pass
-                    if ts == 0.0:
-                        m = re.match(r"mm_(\d{10})_", tid)
-                        if m:
-                            ts = float(m.group(1))
-
-                    if tid not in trades_metadata or trades_metadata[tid]["status"] != "active":
-                        trades_metadata[tid] = {
-                            "trade_id": tid,
-                            "symbol": sym,
-                            "status": "history",
-                            "state": h.get("state", "HISTORICAL"),
-                            "realized_pnl": float(h.get("realized_pnl") or 0.0),
-                            "created_at": str(created_at) if created_at else None,
-                            "sort_timestamp": ts
-                        }
-                    for l in h.get("logs", []):
-                        _ingest(l, default_tid=tid, default_sym=sym, status="history")
+                if tid not in trades_metadata or trades_metadata[tid]["status"] != "active":
+                    trades_metadata[tid] = {
+                        "trade_id": tid,
+                        "symbol": sym,
+                        "status": "history",
+                        "state": h.get("state", "HISTORICAL"),
+                        "realized_pnl": float(h.get("realized_pnl") or 0.0),
+                        "created_at": str(created_at) if created_at else None,
+                        "sort_timestamp": ts
+                    }
+                for l in h.get("logs", []):
+                    _ingest(l, default_tid=tid, default_sym=sym, status="history")
     except Exception:
         pass
 
@@ -1987,19 +1990,21 @@ def collect_all_mm_logs(trade_filter: str = "ALL", search_query: str = "", limit
     except Exception:
         pass
 
-    # 2. logs/mm_trades.log (and rotated backup mm_trades.log.1)
-    for mm_f in [BASE_DIR / "logs" / "mm_trades.log.1", BASE_DIR / "logs" / "mm_trades.log"]:
+    # 2. logs/mm_trades.log (tail last 512KB when limit > 0 so huge production logs load in <30ms)
+    mm_tail_bytes = (512 * 1024) if limit > 0 else 0
+    mm_files = [BASE_DIR / "logs" / "mm_trades.log"] if limit > 0 else [BASE_DIR / "logs" / "mm_trades.log.1", BASE_DIR / "logs" / "mm_trades.log"]
+    for mm_f in mm_files:
         if mm_f.exists():
             try:
-                with open(mm_f, "r", encoding="utf-8", errors="replace") as f:
-                    for line in f:
-                        _ingest(line)
+                for line in _read_log_tail_lines(mm_f, max_bytes=mm_tail_bytes):
+                    _ingest(line)
             except Exception:
                 pass
 
-    # 3. logs/python.log (tail last 2MB when limit > 0 to avoid multi-second reads on large production logs)
-    py_tail_bytes = (2 * 1024 * 1024) if limit > 0 else 0
-    for py_f in [BASE_DIR / "logs" / "python.log.1", BASE_DIR / "logs" / "python.log"]:
+    # 3. logs/python.log (tail last 512KB when limit > 0)
+    py_tail_bytes = (512 * 1024) if limit > 0 else 0
+    py_files = [BASE_DIR / "logs" / "python.log"] if limit > 0 else [BASE_DIR / "logs" / "python.log.1", BASE_DIR / "logs" / "python.log"]
+    for py_f in py_files:
         if py_f.exists():
             try:
                 for line in _read_log_tail_lines(py_f, max_bytes=py_tail_bytes):
