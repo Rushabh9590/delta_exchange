@@ -162,9 +162,36 @@ async function loadMarketMakingStrikes(underlying = null, expiry = null, isBackg
     btn.classList.toggle('active', btn.getAttribute('data-asset') === mmCurrentUnderlying);
   });
 
+  const cacheKey = `mm_strikes_cache_${mmCurrentUnderlying}_${mmSelectedExpiry}`;
   const tbody = document.getElementById('mmTbody');
-  if (tbody && !mmLastData && !isBackground) {
-    tbody.innerHTML = `<tr><td colspan="15" style="text-align:center; padding:32px; color:var(--text-muted);"><span class="spinner"></span> Loading & subscribing to live WebSocket options stream for ${mmCurrentUnderlying}...</td></tr>`;
+  if (!mmLastData && !isBackground) {
+    let restoredFromCache = false;
+    try {
+      const rawCache = sessionStorage.getItem(cacheKey);
+      if (rawCache) {
+        const cachedData = JSON.parse(rawCache);
+        if (cachedData && cachedData.success && Array.isArray(cachedData.all_strikes) && cachedData.all_strikes.length > 0) {
+          mmLastData = cachedData;
+          mmStrikesSymbolMap.clear();
+          const cacheNow = Date.now();
+          cachedData.all_strikes.forEach(item => {
+            if (!item.last_tick_time) item.last_tick_time = cacheNow;
+            if (item.symbol) mmStrikesSymbolMap.set(item.symbol.toUpperCase(), item);
+          });
+          if (typeof getActiveMmCriteria === 'function' && typeof evaluateMmItemCriteria === 'function') {
+            const criteria = getActiveMmCriteria();
+            cachedData.all_strikes.forEach(item => evaluateMmItemCriteria(item, criteria));
+          }
+          mmQualifiedSymbolsOrder = (cachedData.qualified_strikes || []).map(x => x.symbol);
+          renderMarketMakingView(cachedData, false);
+          subscribeAllMmOptionSymbols(cachedData.all_strikes);
+          restoredFromCache = true;
+        }
+      }
+    } catch (e) { }
+    if (!restoredFromCache && tbody) {
+      tbody.innerHTML = `<tr><td colspan="15" style="text-align:center; padding:32px; color:var(--text-muted);"><span class="spinner"></span> Loading & subscribing to live WebSocket options stream for ${mmCurrentUnderlying}...</td></tr>`;
+    }
   }
 
   mmIsLoading = true;
@@ -199,6 +226,9 @@ async function loadMarketMakingStrikes(underlying = null, expiry = null, isBackg
 
       // Subscribe all option symbols to the Delta WebSocket tick stream
       subscribeAllMmOptionSymbols(data.all_strikes || []);
+      try {
+        sessionStorage.setItem(cacheKey, JSON.stringify(data));
+      } catch (e) { }
     } else {
       if (tbody && !mmLastData && !isBackground) {
         tbody.innerHTML = `<tr><td colspan="15" style="text-align:center; padding:32px; color:var(--red);">Failed to load strike data: ${data?.error || 'Unknown error'}<br><button type="button" class="btn btn-sm btn-primary mt-2" onclick="loadMarketMakingStrikes('${mmCurrentUnderlying}', '${mmSelectedExpiry}')">🔄 Retry Now</button></td></tr>`;

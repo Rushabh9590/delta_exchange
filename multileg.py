@@ -152,7 +152,7 @@ def sync_master_scrips(client: DeltaRestClient = None, force=False) -> dict:
     global _ALL_PRODUCTS_CACHE, _PRODUCT_CACHE, _LAST_PRODUCTS_FETCH, _MASTER_STATUS
     with _MASTER_LOCK:
         now = time.time()
-        if not force and _ALL_PRODUCTS_CACHE and (now - _LAST_PRODUCTS_FETCH < 60):
+        if not force and _ALL_PRODUCTS_CACHE and (now - _LAST_PRODUCTS_FETCH < 600):
             return {
                 "success": True,
                 "cached": True,
@@ -273,7 +273,7 @@ def get_all_products(client: DeltaRestClient = None, force_refresh=False) -> lis
     """
     global _ALL_PRODUCTS_CACHE, _LAST_PRODUCTS_FETCH
     now = time.time()
-    if force_refresh or not _ALL_PRODUCTS_CACHE or (now - _LAST_PRODUCTS_FETCH > 60):
+    if force_refresh or not _ALL_PRODUCTS_CACHE or (now - _LAST_PRODUCTS_FETCH > 600):
         sync_master_scrips(client, force=force_refresh)
     return _ALL_PRODUCTS_CACHE
 

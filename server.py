@@ -1101,6 +1101,10 @@ def get_options_chain():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+_MM_STRIKES_HTTP_CACHE = {}
+_MM_STRIKES_HTTP_LOCK = threading.Lock()
+
+
 @app.route("/api/mm/strikes", methods=["GET"])
 def get_market_making_strikes():
     """
@@ -1134,6 +1138,13 @@ def get_market_making_strikes():
         min_oi_value = _parse_float(request.args.get("min_oi_value"), 0.0)
         min_oi_btc = _parse_float(request.args.get("min_oi_btc"), min_oi_value)
         min_oi_eth = _parse_float(request.args.get("min_oi_eth"), min_oi_value)
+
+        cache_key = (underlying, expiry or "ALL", min_bid, min_ticks, min_edge, min_oi_btc, min_oi_eth)
+        now_ts = time.time()
+        with _MM_STRIKES_HTTP_LOCK:
+            cached_entry = _MM_STRIKES_HTTP_CACHE.get(cache_key)
+            if cached_entry and (now_ts - cached_entry["ts"] < 5.0):
+                return app.response_class(cached_entry["json"], mimetype="application/json")
 
         client = get_client(require_auth=False)
 
@@ -1215,7 +1226,10 @@ def get_market_making_strikes():
                 "expiries": merged_expiries,
                 "timestamp": time.time()
             }
-            return jsonify(data)
+            payload_json = app.json.dumps(data)
+            with _MM_STRIKES_HTTP_LOCK:
+                _MM_STRIKES_HTTP_CACHE[cache_key] = {"ts": time.time(), "json": payload_json}
+            return app.response_class(payload_json, mimetype="application/json")
 
         single_min_oi = min_oi_btc if underlying == "BTC" else min_oi_eth
         data = evaluate_mm_strikes(
@@ -1228,7 +1242,10 @@ def get_market_making_strikes():
             check_alerts=False,
             min_oi_value=single_min_oi
         )
-        return jsonify(data)
+        payload_json = app.json.dumps(data)
+        with _MM_STRIKES_HTTP_LOCK:
+            _MM_STRIKES_HTTP_CACHE[cache_key] = {"ts": time.time(), "json": payload_json}
+        return app.response_class(payload_json, mimetype="application/json")
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
