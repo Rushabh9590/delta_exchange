@@ -1796,6 +1796,8 @@ def _read_log_tail_lines(file_path: Path, max_bytes: int = 2 * 1024 * 1024) -> l
         if max_bytes > 0 and size > max_bytes:
             f.seek(size - max_bytes)
             f.readline()  # discard partial first line
+        else:
+            f.seek(0)
         raw = f.read()
     return [ln.strip() for ln in raw.decode("utf-8", errors="replace").splitlines() if ln.strip()]
 
