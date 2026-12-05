@@ -2728,6 +2728,7 @@ function switchLogsTab(tab) {
 
   updateLogsToolbarControls();
   renderLogsContent();
+  refreshCurrentLogs();
   connectLogsSSE();
 }
 window.switchLogsTab = switchLogsTab;
