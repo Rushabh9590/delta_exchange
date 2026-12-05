@@ -147,6 +147,7 @@ if str(REPO_PATH) not in sys.path:
 from login import get_delta_client, load_credentials, switch_account
 from multileg import (
     get_all_products,
+    get_cached_bulk_tickers,
     get_product_details,
     execute_multi_leg_strategy,
     execute_single_leg_order,
@@ -1137,6 +1138,9 @@ def get_market_making_strikes():
         client = get_client(require_auth=False)
 
         if underlying == "ALL":
+            # Pre-warm shared caches once before fanning out BTC/ETH threads to avoid lock contention
+            get_all_products(client)
+            get_cached_bulk_tickers(client=client, max_age_seconds=2.0)
             with ThreadPoolExecutor(max_workers=2) as executor:
                 fut_btc = executor.submit(
                     evaluate_mm_strikes,
@@ -2689,4 +2693,15 @@ if __name__ == "__main__":
         get_private_ws_manager("sub")
     except Exception as ws_e:
         print(f"[PRIVATE WS INIT NOTICE] {ws_e}", flush=True)
+
+    def _warm_mm_caches():
+        try:
+            c = get_client(require_auth=False)
+            get_all_products(c)
+            get_cached_bulk_tickers(client=c, max_age_seconds=2.0)
+            print("[STARTUP WARMUP] Option products & bulk tickers cache ready.", flush=True)
+        except Exception as warm_e:
+            print(f"[STARTUP WARMUP NOTICE] {warm_e}", flush=True)
+
+    threading.Thread(target=_warm_mm_caches, daemon=True, name="MMCacheWarmup").start()
     app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
