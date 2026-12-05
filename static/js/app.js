@@ -547,8 +547,9 @@ function initDeltaWebSocket() {
           return;
         }
 
-        // Calculate true WebSocket market data arrival latency on every tick
-        if (data.timestamp) {
+        // Calculate true WebSocket market data arrival latency from real-time L1 orderbook ticks only
+        // (v2/ticker & mark_price carry throttled/batched timestamps 500-2500ms behind real time)
+        if (data.timestamp && data.action !== 'snapshot' && (msgType === 'l1_orderbook' || msgType === 'ob_l1')) {
           const nowMs = Date.now();
           const tsRaw = Number(data.timestamp);
           const tsMs = tsRaw > 1e14 ? (tsRaw / 1000) : (tsRaw > 1e11 ? tsRaw : tsRaw * 1000);
@@ -605,42 +606,70 @@ function initDeltaWebSocket() {
   }
 }
 
-function addSubscribedSymbols(symbols) {
+const wsSkipMarkSymbols = new Set();
+
+function _sendWsSubscribeChunks(symbolsList, includeMarkPrice = true) {
+  if (!deltaWs || deltaWs.readyState !== WebSocket.OPEN || !symbolsList || symbolsList.length === 0) return;
+  const chunkSize = 40;
+  for (let i = 0; i < symbolsList.length; i += chunkSize) {
+    const chunk = symbolsList.slice(i, i + chunkSize);
+    const channels = [
+      { name: 'v2/ticker', symbols: chunk },
+      { name: 'l1_orderbook', symbols: chunk }
+    ];
+    if (includeMarkPrice) {
+      channels.push({ name: 'mark_price', symbols: chunk });
+    }
+    deltaWs.send(JSON.stringify({
+      type: 'subscribe',
+      payload: { channels }
+    }));
+  }
+}
+
+function addSubscribedSymbols(symbols, options = {}) {
   if (!symbols || symbols.length === 0) return;
-  let added = false;
+  const skipMark = Boolean(options && options.skipMarkPrice);
+  const newlyAddedWithMark = [];
+  const newlyAddedNoMark = [];
+
   symbols.forEach(s => {
     const symUpper = s.toUpperCase();
     if (!subscribedSymbols.includes(symUpper)) {
       subscribedSymbols.push(symUpper);
-      added = true;
+      if (skipMark) {
+        wsSkipMarkSymbols.add(symUpper);
+        newlyAddedNoMark.push(symUpper);
+      } else {
+        wsSkipMarkSymbols.delete(symUpper);
+        newlyAddedWithMark.push(symUpper);
+      }
+    } else if (!skipMark && wsSkipMarkSymbols.has(symUpper)) {
+      wsSkipMarkSymbols.delete(symUpper);
+      newlyAddedWithMark.push(symUpper);
     }
   });
-  if (added && deltaWs && deltaWs.readyState === WebSocket.OPEN) {
-    subscribeActiveSymbols();
+
+  if (deltaWs && deltaWs.readyState === WebSocket.OPEN) {
+    if (newlyAddedWithMark.length > 0) _sendWsSubscribeChunks(newlyAddedWithMark, true);
+    if (newlyAddedNoMark.length > 0) _sendWsSubscribeChunks(newlyAddedNoMark, false);
   }
 }
 
 function subscribeActiveSymbols() {
   if (!deltaWs || deltaWs.readyState !== WebSocket.OPEN) return;
   const currentUnderlying = (document.getElementById('selUnderlying')?.value || 'BTC').toUpperCase();
-  const symbolsToSub = Array.from(new Set([...subscribedSymbols, `${currentUnderlying}USD`]));
+  const allSyms = Array.from(new Set([...subscribedSymbols, `${currentUnderlying}USD`]));
 
-  // Chunk in batches of 40 symbols to ensure high reliability across all channels
-  const chunkSize = 40;
-  for (let i = 0; i < symbolsToSub.length; i += chunkSize) {
-    const chunk = symbolsToSub.slice(i, i + chunkSize);
-    const subMsg = {
-      type: 'subscribe',
-      payload: {
-        channels: [
-          { name: 'v2/ticker', symbols: chunk },
-          { name: 'mark_price', symbols: chunk },
-          { name: 'l1_orderbook', symbols: chunk }
-        ]
-      }
-    };
-    deltaWs.send(JSON.stringify(subMsg));
-  }
+  const withMark = [];
+  const noMark = [];
+  allSyms.forEach(s => {
+    if (wsSkipMarkSymbols.has(s)) noMark.push(s);
+    else withMark.push(s);
+  });
+
+  if (withMark.length > 0) _sendWsSubscribeChunks(withMark, true);
+  if (noMark.length > 0) _sendWsSubscribeChunks(noMark, false);
 
   // Also subscribe to underlying spot price feed
   try {

@@ -12,6 +12,7 @@ let mmOnlyQualified = true;
 let mmSearchTerm = '';
 let mmIsLoading = false;
 let mmQualifiedSymbolsOrder = [];
+let mmStrikesSymbolMap = new Map();
 
 window.profileLotSizeBtc = 1;
 window.profileLotSizeEth = 1;
@@ -180,9 +181,11 @@ async function loadMarketMakingStrikes(underlying = null, expiry = null, isBackg
 
     if (data && data.success) {
       mmLastData = data;
+      mmStrikesSymbolMap.clear();
       const initNow = Date.now();
       (data.all_strikes || []).forEach(item => {
         if (!item.last_tick_time) item.last_tick_time = initNow;
+        if (item.symbol) mmStrikesSymbolMap.set(item.symbol.toUpperCase(), item);
       });
       mmSelectedExpiry = data.selected_expiry || 'ALL';
       const incomingQualSyms = (data.qualified_strikes || []).map(x => x.symbol);
@@ -228,7 +231,7 @@ function subscribeAllMmOptionSymbols(strikesList) {
   });
 
   if (symbolsToSub.length > 0 && typeof addSubscribedSymbols === 'function') {
-    addSubscribedSymbols(symbolsToSub);
+    addSubscribedSymbols(symbolsToSub, { skipMarkPrice: true });
     console.log(`[MM WS SUB] Subscribed to ${symbolsToSub.length} option symbols for ${mmCurrentUnderlying} ${mmSelectedExpiry}`);
   }
 }
@@ -916,8 +919,8 @@ function handleMmStrikesTickUpdate(data) {
   const sym = (data.symbol || data.sy || '').toUpperCase();
   if (!sym) return;
 
-  // Check if tick belongs to our current active underlying/expiry
-  const item = mmLastData.all_strikes.find(x => x && x.symbol && x.symbol.toUpperCase() === sym);
+  // O(1) Map lookup instead of O(N) linear scan across 1,300+ contracts
+  const item = mmStrikesSymbolMap.get(sym);
   if (!item) return;
 
   item.last_tick_time = Date.now();

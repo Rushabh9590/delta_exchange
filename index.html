@@ -373,7 +373,8 @@
       <!-- SUB-NAVIGATION: POSITIONS vs OPEN ORDERS -->
       <div class="lm-subnav-bar">
         <button class="lm-subnav-btn active" id="btnSubnavPositions" onclick="switchLiveManagerSubTab('positions')">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+            stroke-linecap="round" stroke-linejoin="round">
             <rect x="2" y="4" width="20" height="16" rx="2"></rect>
             <path d="M7 15h0M2 9.5h20"></path>
           </svg>
@@ -381,7 +382,8 @@
           <span class="lm-subnav-badge" id="lmPosCountBadge">0</span>
         </button>
         <button class="lm-subnav-btn" id="btnSubnavOrders" onclick="switchLiveManagerSubTab('orders')">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+            stroke-linecap="round" stroke-linejoin="round">
             <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
           </svg>
           <span>Open Orders</span>
@@ -493,7 +495,8 @@
               <button class="btn btn-danger-soft" id="btnCancelAllOrders" onclick="cancelAllOpenOrders()"
                 style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; font-size: 0.78rem; font-weight: 700; border-radius: 6px;"
                 title="Cancel all open limit and stop orders on this account">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                  stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="12" cy="12" r="10"></circle>
                   <line x1="15" y1="9" x2="9" y2="15"></line>
                   <line x1="9" y1="9" x2="15" y2="15"></line>
@@ -535,7 +538,8 @@
               </svg>
             </div>
             <div style="font-weight: 700; color: var(--text-primary); font-size: 1.05rem;">No Active Open Orders</div>
-            <div style="font-size: 0.82rem; color: var(--text-muted);">You do not have any open limit or stop orders on this account.</div>
+            <div style="font-size: 0.82rem; color: var(--text-muted);">You do not have any open limit or stop orders on
+              this account.</div>
           </div>
         </div>
       </div>
@@ -830,7 +834,8 @@
             💡 1 Lot = 0.001 BTC
           </div>
 
-          <div class="oc-info-pill oc-lock-legend-pill" title="Locked Strikes: When open interest reaches exchange limit, Delta Exchange locks contract in Reduce-Only mode. Opening new positions is blocked.">
+          <div class="oc-info-pill oc-lock-legend-pill"
+            title="Locked Strikes: When open interest reaches exchange limit, Delta Exchange locks contract in Reduce-Only mode. Opening new positions is blocked.">
             🔒 Lock = Reduce-Only
           </div>
 
@@ -973,14 +978,14 @@
 
           <div class="mm-filter-group">
             <span class="mm-filter-label">BTC Min OI:</span>
-            <input type="number" step="1" min="0" id="mmInpMinOiBtc" class="mm-filter-input" placeholder="0"
-              value="" oninput="onMmCriteriaChange()" />
+            <input type="number" step="1" min="0" id="mmInpMinOiBtc" class="mm-filter-input" placeholder="0" value=""
+              oninput="onMmCriteriaChange()" />
           </div>
 
           <div class="mm-filter-group">
             <span class="mm-filter-label">ETH Min OI:</span>
-            <input type="number" step="1" min="0" id="mmInpMinOiEth" class="mm-filter-input" placeholder="0"
-              value="" oninput="onMmCriteriaChange()" />
+            <input type="number" step="1" min="0" id="mmInpMinOiEth" class="mm-filter-input" placeholder="0" value=""
+              oninput="onMmCriteriaChange()" />
           </div>
         </div>
 
@@ -1073,23 +1078,30 @@
     <!-- ===================================================================== -->
     <div id="viewSettings" class="tab-view">
       <!-- Settings Header Banner -->
-      <div style="background: linear-gradient(135deg, rgba(30, 41, 59, 0.75) 0%, rgba(15, 23, 42, 0.95) 100%); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 12px; padding: 20px 24px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);">
+      <div
+        style="background: linear-gradient(135deg, rgba(30, 41, 59, 0.75) 0%, rgba(15, 23, 42, 0.95) 100%); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 12px; padding: 20px 24px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);">
         <div style="display: flex; align-items: center; gap: 14px;">
-          <div style="width: 44px; height: 44px; border-radius: 10px; background: rgba(56, 189, 248, 0.15); color: #38bdf8; display: flex; align-items: center; justify-content: center; font-size: 1.4rem; border: 1px solid rgba(56, 189, 248, 0.3);">
+          <div
+            style="width: 44px; height: 44px; border-radius: 10px; background: rgba(56, 189, 248, 0.15); color: #38bdf8; display: flex; align-items: center; justify-content: center; font-size: 1.4rem; border: 1px solid rgba(56, 189, 248, 0.3);">
             ⚙️
           </div>
           <div>
-            <div style="font-weight: 800; font-size: 1.25rem; color: #fff; letter-spacing: -0.3px;">User Profile &amp; Trading Settings</div>
+            <div style="font-weight: 800; font-size: 1.25rem; color: #fff; letter-spacing: -0.3px;">User Profile &amp;
+              Trading Settings</div>
             <div style="font-size: 0.8rem; color: #94a3b8; margin-top: 3px;">
-              Configure default lot sizes, Cost-to-Cost exit cushion ticks, and Telegram notification alerts (persisted in <code>.env</code>).
+              Configure default lot sizes, Cost-to-Cost exit cushion ticks, and Telegram notification alerts (persisted
+              in <code>.env</code>).
             </div>
           </div>
         </div>
         <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-          <button type="button" onclick="loadProfileSettingsForView()" class="btn-secondary" style="padding: 9px 15px; font-size: 0.84rem; display: flex; align-items: center; gap: 6px; cursor: pointer;" title="Reload latest settings from .env">
+          <button type="button" onclick="loadProfileSettingsForView()" class="btn-secondary"
+            style="padding: 9px 15px; font-size: 0.84rem; display: flex; align-items: center; gap: 6px; cursor: pointer;"
+            title="Reload latest settings from .env">
             <span>🔄 Reload Settings</span>
           </button>
-          <button type="button" onclick="saveProfileSettingsFromModal()" class="btn-primary" style="background: #10b981; color: #000; font-weight: 700; padding: 9px 20px; font-size: 0.88rem; border-radius: 8px; border: none; cursor: pointer; display: flex; align-items: center; gap: 6px; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35); transition: all 0.2s ease;">
+          <button type="button" onclick="saveProfileSettingsFromModal()" class="btn-primary"
+            style="background: #10b981; color: #000; font-weight: 700; padding: 9px 20px; font-size: 0.88rem; border-radius: 8px; border: none; cursor: pointer; display: flex; align-items: center; gap: 6px; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35); transition: all 0.2s ease;">
             <span>💾 Save All Settings</span>
           </button>
         </div>
@@ -1097,36 +1109,48 @@
 
       <!-- Settings Cards Grid -->
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px;">
-        
+
         <!-- CARD 1: MARKET MAKING & ORDER SIZING -->
-        <div style="background: #131722; border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 12px; padding: 22px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.25);">
-          <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 12px;">
-            <div style="font-size: 0.95rem; font-weight: 700; color: #10b981; display: flex; align-items: center; gap: 8px;">
+        <div
+          style="background: #131722; border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 12px; padding: 22px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.25);">
+          <div
+            style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 12px;">
+            <div
+              style="font-size: 0.95rem; font-weight: 700; color: #10b981; display: flex; align-items: center; gap: 8px;">
               <span>📊 Market Making &amp; Execution Parameters</span>
             </div>
-            <span style="font-size: 0.65rem; background: rgba(16, 185, 129, 0.2); color: #10b981; padding: 3px 8px; border-radius: 4px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">.ENV Persisted</span>
+            <span
+              style="font-size: 0.65rem; background: rgba(16, 185, 129, 0.2); color: #10b981; padding: 3px 8px; border-radius: 4px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">.ENV
+              Persisted</span>
           </div>
 
           <!-- Cost-to-Cost Cushion Setting -->
-          <div style="background: rgba(16, 185, 129, 0.05); border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 10px; padding: 16px;">
+          <div
+            style="background: rgba(16, 185, 129, 0.05); border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 10px; padding: 16px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-              <label for="profileCostToCostTicks" style="font-size: 0.85rem; color: #34d399; font-weight: 700; display: flex; align-items: center; gap: 6px;">
+              <label for="profileCostToCostTicks"
+                style="font-size: 0.85rem; color: #34d399; font-weight: 700; display: flex; align-items: center; gap: 6px;">
                 <span>🛡️ Cost-to-Cost Profit Cushion (Tick Points):</span>
               </label>
-              <span style="font-size: 0.7rem; color: #a7f3d0; background: rgba(16, 185, 129, 0.2); padding: 2px 8px; border-radius: 4px; font-weight: 600;">Breakeven Floor</span>
+              <span
+                style="font-size: 0.7rem; color: #a7f3d0; background: rgba(16, 185, 129, 0.2); padding: 2px 8px; border-radius: 4px; font-weight: 600;">Breakeven
+                Floor</span>
             </div>
             <div style="display: flex; gap: 14px; align-items: center;">
               <input type="number" min="0" max="20" step="1" id="profileCostToCostTicks" value="2"
                 style="width: 105px; background: #0b0e14; border: 1px solid rgba(16, 185, 129, 0.5); border-radius: 8px; padding: 10px 12px; color: #10b981; font-weight: 800; font-family: monospace; font-size: 1.25rem; text-align: center;" />
               <div style="font-size: 0.75rem; color: #94a3b8; line-height: 1.45;">
-                Number of tick points added above round-trip exchange maker fees (0.06%) to calculate the Cost-to-Cost minimum exit price. Default is <strong>2 ticks</strong>.
+                Number of tick points added above round-trip exchange maker fees (0.06%) to calculate the Cost-to-Cost
+                minimum exit price. Default is <strong>2 ticks</strong>.
               </div>
             </div>
-            <div style="margin-top: 12px; padding: 10px 12px; background: rgba(0,0,0,0.35); border-radius: 6px; border-left: 3px solid #10b981; font-size: 0.73rem; color: #cbd5e1; line-height: 1.5;">
+            <div
+              style="margin-top: 12px; padding: 10px 12px; background: rgba(0,0,0,0.35); border-radius: 6px; border-left: 3px solid #10b981; font-size: 0.73rem; color: #cbd5e1; line-height: 1.5;">
               <div style="font-weight: 700; color: #34d399; margin-bottom: 3px;">Cost-to-Cost Floor Formula:</div>
               <code>Floor Price = Buy Price + Maker Fees (0.06%) + (Buffer Ticks × Tick Size)</code>
               <div style="color: #94a3b8; margin-top: 4px;">
-                When market ask falls below this floor, the MM engine enters <code>WAITING_COST_TO_COST</code> and rests strictly at this price. Strictly NO stop-loss, NO timeout.
+                When market ask falls below this floor, the MM engine enters <code>WAITING_COST_TO_COST</code> and rests
+                strictly at this price. Strictly NO stop-loss, NO timeout.
               </div>
             </div>
           </div>
@@ -1138,7 +1162,8 @@
             </div>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
               <!-- BTC Lot Size -->
-              <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(245, 158, 11, 0.25); border-radius: 8px; padding: 12px;">
+              <div
+                style="background: rgba(0,0,0,0.3); border: 1px solid rgba(245, 158, 11, 0.25); border-radius: 8px; padding: 12px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                   <label style="font-size: 0.78rem; color: #f59e0b; font-weight: 700;">BTC Lot Size:</label>
                   <span style="font-size: 0.66rem; color: #64748b; font-family: monospace;">0.001 BTC / lot</span>
@@ -1150,7 +1175,8 @@
               </div>
 
               <!-- ETH Lot Size -->
-              <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 8px; padding: 12px;">
+              <div
+                style="background: rgba(0,0,0,0.3); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 8px; padding: 12px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                   <label style="font-size: 0.78rem; color: #38bdf8; font-weight: 700;">ETH Lot Size:</label>
                   <span style="font-size: 0.66rem; color: #64748b; font-family: monospace;">0.01 ETH / lot</span>
@@ -1165,16 +1191,22 @@
         </div>
 
         <!-- CARD 2: TELEGRAM ALERTS CONFIGURATION -->
-        <div style="background: #131722; border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 12px; padding: 22px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.25);">
-          <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 12px;">
-            <div style="font-size: 0.95rem; font-weight: 700; color: #38bdf8; display: flex; align-items: center; gap: 8px;">
+        <div
+          style="background: #131722; border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 12px; padding: 22px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.25);">
+          <div
+            style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 12px;">
+            <div
+              style="font-size: 0.95rem; font-weight: 700; color: #38bdf8; display: flex; align-items: center; gap: 8px;">
               <span>✈️ Telegram Notification Alerts</span>
             </div>
-            <span style="font-size: 0.65rem; background: rgba(56, 189, 248, 0.15); color: #38bdf8; padding: 3px 8px; border-radius: 4px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Continuous Feed</span>
+            <span
+              style="font-size: 0.65rem; background: rgba(56, 189, 248, 0.15); color: #38bdf8; padding: 3px 8px; border-radius: 4px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Continuous
+              Feed</span>
           </div>
 
           <div style="font-size: 0.75rem; color: #94a3b8; line-height: 1.45;">
-            Instant alerts dispatched to your Telegram chat whenever any option strike satisfies all edge and qualifying duration criteria.
+            Instant alerts dispatched to your Telegram chat whenever any option strike satisfies all edge and qualifying
+            duration criteria.
           </div>
 
           <div style="display: flex; flex-direction: column; gap: 12px;">
@@ -1187,26 +1219,34 @@
               <input type="password" id="tgModalBotToken"
                 style="width: 100%; background: #0b0e14; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; padding: 8px 12px; color: #fff; font-family: monospace; font-size: 0.85rem;"
                 placeholder="e.g. 7123456789:ABCdefGHIjklMNOpqrs..." />
-              <div style="font-size: 0.68rem; color: #64748b; margin-top: 3px;">Obtain from Telegram's official @BotFather</div>
+              <div style="font-size: 0.68rem; color: #64748b; margin-top: 3px;">Obtain from Telegram's official
+                @BotFather</div>
             </div>
 
             <div>
-              <label style="display: block; font-size: 0.76rem; color: #cbd5e1; font-weight: 600; margin-bottom: 4px;">Telegram Chat ID:</label>
+              <label
+                style="display: block; font-size: 0.76rem; color: #cbd5e1; font-weight: 600; margin-bottom: 4px;">Telegram
+                Chat ID:</label>
               <input type="text" id="tgModalChatId"
                 style="width: 100%; background: #0b0e14; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; padding: 8px 12px; color: #fff; font-family: monospace; font-size: 0.85rem;"
                 placeholder="e.g. 123456789 or -100123456789" />
-              <div style="font-size: 0.68rem; color: #64748b; margin-top: 3px;">Get your ID by messaging @userinfobot or @RawDataBot</div>
+              <div style="font-size: 0.68rem; color: #64748b; margin-top: 3px;">Get your ID by messaging @userinfobot or
+                @RawDataBot</div>
             </div>
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
               <div>
-                <label style="display: block; font-size: 0.76rem; color: #cbd5e1; font-weight: 600; margin-bottom: 4px;">Alert Qual Time (Sec):</label>
+                <label
+                  style="display: block; font-size: 0.76rem; color: #cbd5e1; font-weight: 600; margin-bottom: 4px;">Alert
+                  Qual Time (Sec):</label>
                 <input type="number" min="5" step="5" id="tgModalNotifySec"
                   style="width: 100%; background: #0b0e14; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; padding: 8px 12px; color: #fbbf24; font-weight: 700; font-family: monospace; font-size: 0.95rem;"
                   placeholder="200" />
               </div>
               <div>
-                <label style="display: block; font-size: 0.76rem; color: #cbd5e1; font-weight: 600; margin-bottom: 4px;">Alerts ON / OFF:</label>
+                <label
+                  style="display: block; font-size: 0.76rem; color: #cbd5e1; font-weight: 600; margin-bottom: 4px;">Alerts
+                  ON / OFF:</label>
                 <select id="tgModalEnabled" onchange="onTgModalEnabledChange()"
                   style="width: 100%; background: #0b0e14; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; padding: 8px 12px; color: #10b981; font-weight: 700; font-size: 0.88rem;">
                   <option value="true">🟢 Alerts ON</option>
@@ -1226,7 +1266,8 @@
       </div>
 
       <!-- Status / Feedback Banner -->
-      <div id="tgModalFeedback" style="display: none; padding: 12px 16px; border-radius: 8px; font-size: 0.85rem; line-height: 1.4;"></div>
+      <div id="tgModalFeedback"
+        style="display: none; padding: 12px 16px; border-radius: 8px; font-size: 0.85rem; line-height: 1.4;"></div>
 
       <!-- Action Footer -->
       <div style="display: flex; justify-content: flex-end; gap: 12px; padding: 10px 0 16px 0;">
@@ -1409,15 +1450,19 @@
     onclick="if(event.target === this) closeAddLotsModal()">
     <div class="modal-card"
       style="max-width: 440px; width: 94%; background: #131722; border: 1px solid #38bdf8; border-radius: 12px; padding: 18px 20px; box-shadow: 0 16px 48px rgba(0,0,0,0.85); display: flex; flex-direction: column; gap: 14px;">
-      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 10px;">
+      <div
+        style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 10px;">
         <div>
           <div style="font-size: 1rem; font-weight: 800; color: #38bdf8;">➕ Add Lots (Average Down)</div>
-          <div id="mmAddLotsSubtitle" style="font-size: 0.78rem; color: #94a3b8; font-family: monospace; margin-top: 2px;">--</div>
+          <div id="mmAddLotsSubtitle"
+            style="font-size: 0.78rem; color: #94a3b8; font-family: monospace; margin-top: 2px;">--</div>
         </div>
-        <button type="button" onclick="closeAddLotsModal()" style="background: none; border: none; color: #94a3b8; font-size: 1.4rem; cursor: pointer; line-height: 1;">&times;</button>
+        <button type="button" onclick="closeAddLotsModal()"
+          style="background: none; border: none; color: #94a3b8; font-size: 1.4rem; cursor: pointer; line-height: 1;">&times;</button>
       </div>
 
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; background: rgba(15, 23, 42, 0.7); padding: 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.07); font-size: 0.78rem;">
+      <div
+        style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; background: rgba(15, 23, 42, 0.7); padding: 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.07); font-size: 0.78rem;">
         <div>
           <span style="color: #94a3b8;">Current Held Lots:</span>
           <div id="mmAddLotsCurHeld" style="color: #fff; font-weight: 700; font-family: monospace;">--</div>
@@ -1438,21 +1483,26 @@
 
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
         <div>
-          <label style="display: block; font-size: 0.75rem; color: #cbd5e1; font-weight: 600; margin-bottom: 4px;">Extra Lots to Buy:</label>
+          <label style="display: block; font-size: 0.75rem; color: #cbd5e1; font-weight: 600; margin-bottom: 4px;">Extra
+            Lots to Buy:</label>
           <input type="number" min="1" step="1" id="mmAddLotsInpQty" value="1" oninput="updateAddLotsPreview()"
             style="width: 100%; background: #0b0e14; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 8px 10px; color: #fff; font-family: monospace; font-size: 0.95rem;" />
         </div>
         <div>
-          <label style="display: block; font-size: 0.75rem; color: #cbd5e1; font-weight: 600; margin-bottom: 4px;">BUY Limit Price ($):</label>
-          <input type="number" step="0.01" min="0" id="mmAddLotsInpPrice" placeholder="Auto (Best Bid + Tick)" oninput="updateAddLotsPreview()"
+          <label style="display: block; font-size: 0.75rem; color: #cbd5e1; font-weight: 600; margin-bottom: 4px;">BUY
+            Limit Price ($):</label>
+          <input type="number" step="0.01" min="0" id="mmAddLotsInpPrice" placeholder="Auto (Best Bid + Tick)"
+            oninput="updateAddLotsPreview()"
             style="width: 100%; background: #0b0e14; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 8px 10px; color: #fff; font-family: monospace; font-size: 0.95rem;" />
         </div>
       </div>
 
-      <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 8px; padding: 10px; font-size: 0.76rem; color: #cbd5e1;">
+      <div
+        style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 8px; padding: 10px; font-size: 0.76rem; color: #cbd5e1;">
         <div style="font-weight: 700; color: #10b981; margin-bottom: 4px;">📊 Projected After Fill:</div>
         <div id="mmAddLotsPreviewText" style="font-family: monospace; color: #fff;">--</div>
-        <div style="font-size: 0.7rem; color: #94a3b8; margin-top: 4px;">Once filled, your SELL exit lot size, Cost Floor, and SELL price will update automatically.</div>
+        <div style="font-size: 0.7rem; color: #94a3b8; margin-top: 4px;">Once filled, your SELL exit lot size, Cost
+          Floor, and SELL price will update automatically.</div>
       </div>
 
       <div style="display: flex; gap: 10px;">
@@ -1713,8 +1763,10 @@
         <div class="oom-title" id="oomModalTitle">Buy P-BTC-76800-271026</div>
         <div class="oom-badge-container">
           <div class="oom-account-switcher" id="oomAccountSwitcher" title="Switch active account">
-            <button type="button" class="oom-acct-pill sub active" id="oomPillSub" onclick="setModalActiveAccount('sub')">SUB</button>
-            <button type="button" class="oom-acct-pill main" id="oomPillMain" onclick="setModalActiveAccount('main')">MAIN</button>
+            <button type="button" class="oom-acct-pill sub active" id="oomPillSub"
+              onclick="setModalActiveAccount('sub')">SUB</button>
+            <button type="button" class="oom-acct-pill main" id="oomPillMain"
+              onclick="setModalActiveAccount('main')">MAIN</button>
           </div>
           <span class="oom-account-badge sub" id="oomAccountBadge" style="display: none;">ACCT: SUB</span>
           <span class="oom-contract-badge put" id="oomContractBadge">PUT · 76,800 · 27 Oct 26</span>
@@ -1729,7 +1781,8 @@
           <span class="oom-lock-icon">🔒</span>
           <div class="oom-lock-text">
             <strong class="oom-lock-title">STRIKE LOCKED ON EXCHANGE (REDUCE-ONLY)</strong>
-            <span id="oomLockReasonText" class="oom-lock-desc">This contract has reached max Open Interest limit on Delta Exchange. Opening new positions is blocked. Only closing/reduce-only orders are permitted.</span>
+            <span id="oomLockReasonText" class="oom-lock-desc">This contract has reached max Open Interest limit on
+              Delta Exchange. Opening new positions is blocked. Only closing/reduce-only orders are permitted.</span>
           </div>
         </div>
 
@@ -1775,7 +1828,8 @@
             <div class="oom-field">
               <label class="oom-field-label">QUANTITY (CONTRACTS)</label>
               <input type="number" min="1" step="1" id="oomInpQty" class="oom-input" value="10"
-                oninput="onQuantityInputChange()" onkeydown="filterIntegerInput(event)" onblur="validateQuantityInputOnBlur()" />
+                oninput="onQuantityInputChange()" onkeydown="filterIntegerInput(event)"
+                onblur="validateQuantityInputOnBlur()" />
             </div>
 
             <!-- ORDER TYPE -->
@@ -1848,7 +1902,8 @@
               <div class="oom-field">
                 <label class="oom-field-label">NUMBER OF TARGETS</label>
                 <input type="number" min="1" max="20" step="1" id="oomNumTargets" class="oom-input" value="10"
-                  oninput="onNumTargetsChange()" onkeydown="filterIntegerInput(event)" onblur="validateNumTargetsOnBlur()" />
+                  oninput="onNumTargetsChange()" onkeydown="filterIntegerInput(event)"
+                  onblur="validateNumTargetsOnBlur()" />
               </div>
               <div class="oom-field">
                 <label class="oom-field-label">GAP BETWEEN TARGETS (%)</label>
@@ -1922,8 +1977,9 @@
   <script src="/static/js/multileg.js?v=3.4.1"></script>
   <script src="/static/js/option_order_modal.js?v=3.7.0"></script>
   <script src="/static/js/optionchain.js?v=3.7.0"></script>
-  <script src="/static/js/mm_strikes.js?v=4.4.0"></script>
-  <script src="/static/js/app.js?v=3.6.0"></script>
+  <script src="/static/js/mm_strikes.js?v=4.5.0"></script>
+  <script src="/static/js/app.js?v=4.5.0"></script>
+  <script src="/static/js/app.js?v=4.5.1"></script>
 </body>
 
 </html>
