@@ -190,7 +190,7 @@ async function loadMarketMakingStrikes(underlying = null, expiry = null, isBackg
       }
     } catch (e) { }
     if (!restoredFromCache && tbody) {
-      tbody.innerHTML = `<tr><td colspan="15" style="text-align:center; padding:32px; color:var(--text-muted);"><span class="spinner"></span> Loading & subscribing to live WebSocket options stream for ${mmCurrentUnderlying}...</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="13" style="text-align:center; padding:32px; color:var(--text-muted);"><span class="spinner"></span> Loading & subscribing to live WebSocket options stream for ${mmCurrentUnderlying}...</td></tr>`;
     }
   }
 
@@ -231,14 +231,14 @@ async function loadMarketMakingStrikes(underlying = null, expiry = null, isBackg
       } catch (e) { }
     } else {
       if (tbody && !mmLastData && !isBackground) {
-        tbody.innerHTML = `<tr><td colspan="15" style="text-align:center; padding:32px; color:var(--red);">Failed to load strike data: ${data?.error || 'Unknown error'}<br><button type="button" class="btn btn-sm btn-primary mt-2" onclick="loadMarketMakingStrikes('${mmCurrentUnderlying}', '${mmSelectedExpiry}')">🔄 Retry Now</button></td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="13" style="text-align:center; padding:32px; color:var(--red);">Failed to load strike data: ${data?.error || 'Unknown error'}<br><button type="button" class="btn btn-sm btn-primary mt-2" onclick="loadMarketMakingStrikes('${mmCurrentUnderlying}', '${mmSelectedExpiry}')">🔄 Retry Now</button></td></tr>`;
       } else {
         console.warn('[MM Strikes] Sync notice:', data?.error);
       }
     }
   } catch (err) {
     if (tbody && !mmLastData && !isBackground) {
-      tbody.innerHTML = `<tr><td colspan="15" style="text-align:center; padding:32px; color:var(--red);">Error connecting to API: ${err.message}<br><button type="button" class="btn btn-sm btn-primary mt-2" onclick="loadMarketMakingStrikes('${mmCurrentUnderlying}', '${mmSelectedExpiry}')">🔄 Retry Now</button></td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="13" style="text-align:center; padding:32px; color:var(--red);">Error connecting to API: ${err.message}<br><button type="button" class="btn btn-sm btn-primary mt-2" onclick="loadMarketMakingStrikes('${mmCurrentUnderlying}', '${mmSelectedExpiry}')">🔄 Retry Now</button></td></tr>`;
     } else {
       console.warn('[MM Strikes] Transient connection error:', err.message);
     }
@@ -459,7 +459,7 @@ function renderMmTableRows() {
   if (filtered.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="15" style="text-align: center; padding: 40px; color: var(--text-muted);">
+        <td colspan="13" style="text-align: center; padding: 40px; color: var(--text-muted);">
           <div style="font-size: 1rem; margin-bottom: 6px;">No market making strikes match the selected criteria.</div>
           <div style="font-size: 0.78rem;">Try lowering the Min Net Edge % or Min Spread Ticks, or uncheck "Show Only Qualified".</div>
         </td>
@@ -630,7 +630,7 @@ function handleActiveTradeBtnClick(symbol) {
 function getMmButtonLabel(symbol) {
   const isBtc = (symbol || '').toUpperCase().includes('BTC');
   const lotSize = isBtc ? (window.profileLotSizeBtc || 1) : (window.profileLotSizeEth || 1);
-  return `⚡ ${lotSize}-Lot MM`;
+  return `${lotSize} Lot`;
 }
 
 /**
@@ -790,20 +790,8 @@ function updateMmRowInPlace(item, sym, elRow) {
   const activeInfo = getActiveTradeOrPositionForSymbol(sym);
   const isInTrade = !!activeInfo;
 
-  const elStatus = document.getElementById(`mmStatus_${sym}`);
-  if (elStatus) {
-    const isQualStr = String(item.qualified === true);
-    if (elRow.dataset.qualified !== isQualStr || elRow.dataset.maxOi !== String(isMaxOi)) {
-      elRow.dataset.qualified = isQualStr;
-      elRow.dataset.maxOi = String(isMaxOi);
-      const statusBadge = isMaxOi
-        ? `<span class="mm-status-badge mm-status-fail" style="background:rgba(239,68,68,0.2); color:#fca5a5; border:1px solid rgba(239,68,68,0.4);" title="Delta Exchange Max Open Interest Breached. Only reduce-only orders allowed. Fresh positions blocked.">⛔ MAX OI</span>`
-        : item.qualified
-          ? `<span class="mm-status-badge mm-status-qual" title="Meets all selection criteria">✔ QUALIFIED</span>`
-          : `<span class="mm-status-badge mm-status-fail" title="${(item.reasons_failed || []).join('; ') || 'Criteria not met'}">NOT MET</span>`;
-      elStatus.innerHTML = statusBadge;
-    }
-  }
+  elRow.dataset.qualified = String(item.qualified === true);
+  elRow.dataset.maxOi = String(isMaxOi);
 
   const elAction = document.getElementById(`mmAction_${sym}`);
   if (elAction) {
@@ -818,7 +806,7 @@ function updateMmRowInPlace(item, sym, elRow) {
            </button>`
         : isInTrade
           ? `<button type="button" class="mm-btn-1lot mm-btn-in-trade" data-action="in-trade" data-symbol="${sym}" onclick="handleActiveTradeBtnClick('${sym}')" title="${activeInfo.desc} • Duplicate trade blocked">
-             <span>⚡ IN TRADE</span>
+             <span>IN TRADE</span>
            </button>`
           : `<button type="button" class="mm-btn-1lot" data-action="open-modal" data-symbol="${sym}" onclick="open1LotMmModalBySymbol('${sym}')" title="${btnLabel} (No Stop-Loss, No Timeout • Cost-to-Cost or Wait)">
              <span>${btnLabel}</span>
@@ -890,12 +878,6 @@ function buildMmRowHtml(item) {
   if (item.net_edge_pct >= 50) edgeClass = 'edge-highlight-high';
   else if (item.net_edge_pct >= 25) edgeClass = 'edge-highlight-med';
 
-  const statusBadge = isMaxOi
-    ? `<span class="mm-status-badge mm-status-fail" style="background:rgba(239,68,68,0.2); color:#fca5a5; border:1px solid rgba(239,68,68,0.4);" title="Delta Exchange Max Open Interest Breached. Only reduce-only orders allowed. Fresh positions blocked.">⛔ MAX OI</span>`
-    : isQual
-      ? `<span class="mm-status-badge mm-status-qual" title="Meets all selection criteria">✔ QUALIFIED</span>`
-      : `<span class="mm-status-badge mm-status-fail" title="${(item.reasons_failed || []).join('; ') || 'Criteria not met'}">NOT MET</span>`;
-
   const asset = item.underlying || (item.symbol && item.symbol.includes('BTC') ? 'BTC' : 'ETH');
   const assetTag = `<span class="mm-asset-tag ${asset === 'ETH' ? 'tag-eth' : 'tag-btc'}" style="font-size:0.65rem; font-weight:700; padding:1px 5px; border-radius:3px; margin-right:5px; letter-spacing:0.3px; ${asset === 'ETH' ? 'background:rgba(99,102,241,0.18); color:#a5b4fc; border:1px solid rgba(99,102,241,0.35);' : 'background:rgba(245,158,11,0.18); color:#fcd34d; border:1px solid rgba(245,158,11,0.35);'}">${asset}</span>`;
 
@@ -909,7 +891,7 @@ function buildMmRowHtml(item) {
        </button>`
     : isInTrade
       ? `<button type="button" class="mm-btn-1lot mm-btn-in-trade" data-action="in-trade" data-symbol="${item.symbol}" onclick="handleActiveTradeBtnClick('${item.symbol}')" title="${activeInfo.desc} • Duplicate trade blocked">
-         <span>⚡ IN TRADE</span>
+         <span>IN TRADE</span>
        </button>`
       : `<button type="button" class="mm-btn-1lot" data-action="open-modal" data-symbol="${item.symbol}" onclick="open1LotMmModalBySymbol('${item.symbol}')" title="${btnLabel} (No Stop-Loss, No Timeout • Cost-to-Cost or Wait)">
          <span>${btnLabel}</span>
@@ -919,7 +901,6 @@ function buildMmRowHtml(item) {
     <tr id="mmRow_${item.symbol}" class="${rowClasses}" data-symbol="${item.symbol}" data-in-trade="${inTradeStr}" data-qualified="${isQualStr}">
       <td class="col-symbol text-left font-mono" style="font-weight: 600; font-size: 0.76rem; letter-spacing: -0.2px;">${assetTag}${item.symbol}</td>
       <td class="col-type text-center"><span class="mm-type-badge ${typeClass}">${badgeText}</span></td>
-      <td class="col-strike text-right" style="font-weight: 700; color: ${item.is_atm ? 'var(--yellow)' : 'inherit'};">${item.strike}${item.is_atm ? ' (ATM)' : ''}</td>
       <td class="col-bid text-right text-green" id="mmBid_${item.symbol}">${bid}</td>
       <td class="col-ask text-right text-red" id="mmAsk_${item.symbol}">${ask}</td>
       <td class="col-spread text-right" id="mmSpread_${item.symbol}" style="font-weight: 600;">${spread}</td>
@@ -930,7 +911,6 @@ function buildMmRowHtml(item) {
       <td class="col-oi text-right" id="mmOi_${item.symbol}" title="Open Interest: ${oiDisplay}${coinStr ? ` (${coinStr})` : ''}" style="font-size: 0.82rem; color: var(--text-secondary);">${oiDisplay}</td>
       <td class="col-edgepct text-right ${edgeClass}" id="mmEdgePct_${item.symbol}" style="font-size: 0.88rem;">${edgePct}</td>
       <td class="col-age text-center mono-num" id="mmAge_${item.symbol}" title="Quote Age: ${formatMmAge(item.last_tick_time || Date.now())} • Stream: l1_orderbook" style="font-size: 0.78rem; font-weight: 600; color: #10b981;">${formatMmAge(item.last_tick_time || Date.now())}</td>
-      <td class="col-status text-center" id="mmStatus_${item.symbol}">${statusBadge}</td>
       <td class="col-action text-center" id="mmAction_${item.symbol}" style="white-space: nowrap;">
         ${actionButton}
       </td>
