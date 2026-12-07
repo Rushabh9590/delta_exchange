@@ -1279,7 +1279,19 @@ class MMTradeCycle:
         self.buy_unfilled_qty = 0
         open_inventory = max(0, self.buy_filled_qty - self.sell_filled_qty)
 
-        if self.buy_filled_qty == 0:
+        # Always verify live exchange position before concluding 0 open inventory
+        # so a just-filled lot or recovered position is never misread as 0 and market-closed.
+        if open_inventory == 0:
+            try:
+                pos = self.client.get_position(self.product_id)
+                actual_pos = abs(int(pos.get("size") or 0)) if pos else 0
+                if actual_pos > 0:
+                    self.buy_filled_qty = max(self.buy_filled_qty, self.sell_filled_qty + actual_pos)
+                    open_inventory = actual_pos
+            except Exception as e:
+                self.log(f"[STOP BUYING] Notice checking live position: {e}")
+
+        if self.buy_filled_qty == 0 and open_inventory == 0:
             self.is_running = False
             self.stop_requested = True
             self.state = "CANCELLED"
@@ -1287,7 +1299,7 @@ class MMTradeCycle:
             self.log("[STOP BUYING] 0 lots were filled. Stopped trade cycle cleanly.")
         else:
             self.total_size = self.buy_filled_qty
-            self.size = self.buy_filled_qty
+            self.size = open_inventory if open_inventory > 0 else self.buy_filled_qty
             if open_inventory == 0:
                 self.is_running = False
                 self.stop_requested = True
