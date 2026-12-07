@@ -62,28 +62,43 @@ async function initMarketMakingModule() {
     const res = await ApiService.getMarketMakingConfig();
     if (res && res.success && res.config) {
       const cfg = res.config;
-      if (cfg.min_bid_price !== undefined && localStorage.getItem('mm_filter_min_bid') === null) {
-        const inp = document.getElementById('mmInpMinBid');
-        if (inp && inp.value === '') inp.value = cfg.min_bid_price;
-      }
-      if (cfg.min_spread_ticks !== undefined && localStorage.getItem('mm_filter_min_ticks') === null) {
-        const inp = document.getElementById('mmInpMinTicks');
-        if (inp && inp.value === '') inp.value = cfg.min_spread_ticks;
-      }
-      if (cfg.min_net_edge_pct !== undefined && localStorage.getItem('mm_filter_min_edge') === null) {
-        const inp = document.getElementById('mmInpMinEdge');
-        if (inp && inp.value === '') inp.value = cfg.min_net_edge_pct;
-      }
-      if (cfg.min_oi_btc > 0 && localStorage.getItem('mm_filter_min_oi_btc') === null) {
-        const inp = document.getElementById('mmInpMinOiBtc');
-        if (inp && inp.value === '') inp.value = cfg.min_oi_btc;
-      }
-      if (cfg.min_oi_eth > 0 && localStorage.getItem('mm_filter_min_oi_eth') === null) {
-        const inp = document.getElementById('mmInpMinOiEth');
-        if (inp && inp.value === '') inp.value = cfg.min_oi_eth;
-      }
+      const syncField = (id, lsKey, val, allowZero = false) => {
+        if (val === undefined || val === null) return false;
+        if (!allowZero && !(val > 0)) return false;
+        const inp = document.getElementById(id);
+        const valStr = String(val);
+        let changed = false;
+        if (inp && document.activeElement !== inp && inp.value !== valStr) {
+          inp.value = valStr;
+          changed = true;
+        }
+        try { localStorage.setItem(lsKey, valStr); } catch (e) { }
+        return changed;
+      };
+
+      let anyChanged = false;
+      anyChanged = syncField('mmInpMinBid', 'mm_filter_min_bid', cfg.min_bid_price, true) || anyChanged;
+      anyChanged = syncField('mmInpMinTicks', 'mm_filter_min_ticks', cfg.min_spread_ticks, true) || anyChanged;
+      anyChanged = syncField('mmInpMinEdge', 'mm_filter_min_edge', cfg.min_net_edge_pct, true) || anyChanged;
+      anyChanged = syncField('mmInpMinOiBtc', 'mm_filter_min_oi_btc', cfg.min_oi_btc, true) || anyChanged;
+      anyChanged = syncField('mmInpMinOiEth', 'mm_filter_min_oi_eth', cfg.min_oi_eth, true) || anyChanged;
+
       if (cfg.underlying && !mmCurrentUnderlying) {
         mmCurrentUnderlying = cfg.underlying;
+      }
+
+      if (anyChanged && mmLastData && Array.isArray(mmLastData.all_strikes) && typeof getActiveMmCriteria === 'function' && typeof evaluateMmItemCriteria === 'function') {
+        const criteria = getActiveMmCriteria();
+        mmLastData.all_strikes.forEach(item => evaluateMmItemCriteria(item, criteria));
+        mmLastData.qualified_strikes = typeof getStableQualifiedStrikes === 'function'
+          ? getStableQualifiedStrikes()
+          : mmLastData.all_strikes.filter(x => x.qualified);
+        if (mmLastData.summary) {
+          mmLastData.summary.total_qualified = mmLastData.qualified_strikes.length;
+        }
+        if (typeof renderMarketMakingView === 'function') {
+          renderMarketMakingView(mmLastData, false);
+        }
       }
     }
 
