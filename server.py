@@ -750,6 +750,9 @@ def get_dashboard():
         usd_bal = wallet_summary.get("usd_balance", 0)
         inr_bal = wallet_summary.get("inr_balance", 0)
         usd_to_inr_rate = round(inr_bal / usd_bal, 2) if (usd_bal > 0 and inr_bal > 0) else 85.0
+        if usd_to_inr_rate > 0:
+            global _CACHED_USD_INR_RATE
+            _CACHED_USD_INR_RATE = usd_to_inr_rate
 
         resolved_margin_mode = margin_mode_detected or get_current_margin_mode(account=acct)
 
@@ -1338,6 +1341,47 @@ def test_telegram_settings():
 # USER PROFILE & AUTOMATION SETTINGS API
 # ==============================================================================
 
+_CACHED_USD_INR_RATE = 85.0
+
+
+def _read_profile_sizing_from_env() -> dict:
+    try:
+        raw_btc = str(os.getenv("MM_LOT_SIZE_BTC", "1")).strip("'\" \t\r\n")
+        lot_btc = max(1, int(raw_btc))
+    except (ValueError, TypeError):
+        lot_btc = 1
+
+    try:
+        raw_eth = str(os.getenv("MM_LOT_SIZE_ETH", "1")).strip("'\" \t\r\n")
+        lot_eth = max(1, int(raw_eth))
+    except (ValueError, TypeError):
+        lot_eth = 1
+
+    try:
+        raw_c2c = str(os.getenv("MM_COST_TO_COST_TICKS", "2")).strip("'\" \t\r\n")
+        c2c_ticks = max(0, int(raw_c2c))
+    except (ValueError, TypeError):
+        c2c_ticks = 2
+
+    raw_mode = str(os.getenv("MM_SIZING_MODE", "fixed_lot")).strip("'\" \t\r\n").lower()
+    sizing_mode = raw_mode if raw_mode in ("fixed_lot", "fixed_amount") else "fixed_lot"
+
+    try:
+        raw_amt = str(os.getenv("MM_FIXED_AMOUNT_INR", "100.0")).strip("'\" \t\r\n")
+        fixed_amount_inr = max(1.0, float(raw_amt))
+    except (ValueError, TypeError):
+        fixed_amount_inr = 100.0
+
+    return {
+        "lot_size_btc": lot_btc,
+        "lot_size_eth": lot_eth,
+        "cost_to_cost_ticks": c2c_ticks,
+        "sizing_mode": sizing_mode,
+        "fixed_amount_inr": fixed_amount_inr,
+        "usd_to_inr_rate": _CACHED_USD_INR_RATE,
+    }
+
+
 @app.route("/api/settings/profile", methods=["GET"])
 def get_profile_settings():
     """
@@ -1346,32 +1390,12 @@ def get_profile_settings():
     try:
         from dotenv import load_dotenv
         load_dotenv(dotenv_path=BASE_DIR / ".env", override=True)
-        
-        try:
-            raw_btc = str(os.getenv("MM_LOT_SIZE_BTC", "1")).strip("'\" \t\r\n")
-            lot_btc = max(1, int(raw_btc))
-        except (ValueError, TypeError):
-            lot_btc = 1
-
-        try:
-            raw_eth = str(os.getenv("MM_LOT_SIZE_ETH", "1")).strip("'\" \t\r\n")
-            lot_eth = max(1, int(raw_eth))
-        except (ValueError, TypeError):
-            lot_eth = 1
-
-        try:
-            raw_c2c = str(os.getenv("MM_COST_TO_COST_TICKS", "2")).strip("'\" \t\r\n")
-            c2c_ticks = max(0, int(raw_c2c))
-        except (ValueError, TypeError):
-            c2c_ticks = 2
-
+        sizing = _read_profile_sizing_from_env()
         tg_cfg = get_telegram_config()
-        
+
         resp = jsonify({
             "success": True,
-            "lot_size_btc": lot_btc,
-            "lot_size_eth": lot_eth,
-            "cost_to_cost_ticks": c2c_ticks,
+            **sizing,
             "telegram": tg_cfg
         })
         resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
@@ -1395,6 +1419,8 @@ def update_profile_settings():
         lot_btc = data.get("lot_size_btc")
         lot_eth = data.get("lot_size_eth")
         c2c_ticks = data.get("cost_to_cost_ticks")
+        sizing_mode = data.get("sizing_mode")
+        fixed_amount_inr = data.get("fixed_amount_inr")
         
         if lot_btc is not None:
             try:
@@ -1429,6 +1455,26 @@ def update_profile_settings():
             except (ValueError, TypeError):
                 pass
 
+        if sizing_mode is not None:
+            mode_clean = str(sizing_mode).strip("'\" \t\r\n").lower()
+            if mode_clean in ("fixed_lot", "fixed_amount"):
+                try:
+                    set_key(env_file, "MM_SIZING_MODE", mode_clean, quote_mode="never")
+                except TypeError:
+                    set_key(env_file, "MM_SIZING_MODE", mode_clean)
+                os.environ["MM_SIZING_MODE"] = mode_clean
+
+        if fixed_amount_inr is not None:
+            try:
+                val_amt = round(max(1.0, float(str(fixed_amount_inr).strip("'\" \t\r\n"))), 2)
+                try:
+                    set_key(env_file, "MM_FIXED_AMOUNT_INR", str(val_amt), quote_mode="never")
+                except TypeError:
+                    set_key(env_file, "MM_FIXED_AMOUNT_INR", str(val_amt))
+                os.environ["MM_FIXED_AMOUNT_INR"] = str(val_amt)
+            except (ValueError, TypeError):
+                pass
+
         # Update Telegram settings if provided
         tg_updated = save_telegram_config(
             bot_token=data.get("bot_token"),
@@ -1437,29 +1483,10 @@ def update_profile_settings():
             enabled=data.get("enabled")
         )
 
-        try:
-            raw_cur_btc = str(os.getenv("MM_LOT_SIZE_BTC", "1")).strip("'\" \t\r\n")
-            cur_btc = max(1, int(raw_cur_btc))
-        except (ValueError, TypeError):
-            cur_btc = 1
-
-        try:
-            raw_cur_eth = str(os.getenv("MM_LOT_SIZE_ETH", "1")).strip("'\" \t\r\n")
-            cur_eth = max(1, int(raw_cur_eth))
-        except (ValueError, TypeError):
-            cur_eth = 1
-
-        try:
-            raw_cur_c2c = str(os.getenv("MM_COST_TO_COST_TICKS", "2")).strip("'\" \t\r\n")
-            cur_c2c = max(0, int(raw_cur_c2c))
-        except (ValueError, TypeError):
-            cur_c2c = 2
-
+        sizing = _read_profile_sizing_from_env()
         resp = jsonify({
             "success": True,
-            "lot_size_btc": cur_btc,
-            "lot_size_eth": cur_eth,
-            "cost_to_cost_ticks": cur_c2c,
+            **sizing,
             "telegram": tg_updated
         })
         resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
@@ -1649,7 +1676,10 @@ def start_market_making_trade():
             min_spread_ticks=min_spread_ticks,
             min_spread=min_spread,
             max_chase_ticks=max_chase_ticks,
-            account=account
+            account=account,
+            sizing_mode=data.get("sizing_mode") or _read_profile_sizing_from_env()["sizing_mode"],
+            fixed_amount_inr=data.get("fixed_amount_inr") or _read_profile_sizing_from_env()["fixed_amount_inr"],
+            usd_to_inr_rate=data.get("usd_to_inr_rate") or _CACHED_USD_INR_RATE,
         )
         return jsonify({"success": True, "trade": cycle.to_dict()})
     except ValueError as ve:

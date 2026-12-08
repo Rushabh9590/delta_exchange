@@ -109,13 +109,21 @@ async function initMarketMakingModule() {
         window.profileLotSizeBtc = profRes.lot_size_btc || 1;
         window.profileLotSizeEth = profRes.lot_size_eth || 1;
         window.profileCostToCostTicks = (profRes.cost_to_cost_ticks !== undefined && profRes.cost_to_cost_ticks !== null) ? profRes.cost_to_cost_ticks : 2;
+        window.profileSizingMode = profRes.sizing_mode || 'fixed_lot';
+        window.profileFixedAmountInr = profRes.fixed_amount_inr || 100;
+        window.profileUsdInrRate = profRes.usd_to_inr_rate || window.usdToInrRate || 85;
 
         const inpBtc = document.getElementById('profileLotSizeBtc');
         const inpEth = document.getElementById('profileLotSizeEth');
         const inpC2c = document.getElementById('profileCostToCostTicks');
+        const selMode = document.getElementById('profileSizingMode');
+        const inpAmt = document.getElementById('profileFixedAmountInr');
         if (inpBtc) inpBtc.value = window.profileLotSizeBtc;
         if (inpEth) inpEth.value = window.profileLotSizeEth;
         if (inpC2c) inpC2c.value = window.profileCostToCostTicks;
+        if (selMode) selMode.value = window.profileSizingMode;
+        if (inpAmt) inpAmt.value = window.profileFixedAmountInr;
+        if (typeof onProfileSizingModeChange === 'function') onProfileSizingModeChange();
 
         if (typeof renderMmTableRows === 'function') {
           renderMmTableRows();
@@ -642,9 +650,40 @@ function handleActiveTradeBtnClick(symbol) {
 /**
  * Resolves the dynamic lot size label for action buttons based on user profile settings (.env)
  */
+function getMmOrderLotSize(symbol, priceUsd = null) {
+  const symU = (symbol || '').toUpperCase();
+  const isBtc = symU.includes('BTC');
+  if (window.profileSizingMode === 'fixed_amount') {
+    let px = (priceUsd !== null && priceUsd !== undefined && !isNaN(priceUsd)) ? Number(priceUsd) : 0;
+    if (!(px > 0) && typeof mmStrikesSymbolMap !== 'undefined') {
+      const item = mmStrikesSymbolMap.get(symU);
+      if (item) {
+        const tick = Number(item.tick_size) || (isBtc ? 0.1 : 0.01);
+        const bid = Number(item.bid) || 0;
+        const ask = Number(item.ask) || 0;
+        if (bid > 0) {
+          px = (ask > 0 && (bid + tick) < ask) ? (bid + tick) : bid;
+        } else {
+          px = Number(item.mid_price) || Number(item.mark_price) || 0;
+        }
+      }
+    }
+    if (px > 0) {
+      const cv = isBtc ? 0.001 : 0.01;
+      const rate = Math.max(1, Number(window.profileUsdInrRate || window.usdToInrRate || 85));
+      const amtInr = Math.max(1, Number(window.profileFixedAmountInr || 100));
+      const targetUsd = amtInr / rate;
+      return Math.max(1, Math.floor(targetUsd / (px * cv)));
+    }
+  }
+  return isBtc ? (window.profileLotSizeBtc || 1) : (window.profileLotSizeEth || 1);
+}
+
 function getMmButtonLabel(symbol) {
-  const isBtc = (symbol || '').toUpperCase().includes('BTC');
-  const lotSize = isBtc ? (window.profileLotSizeBtc || 1) : (window.profileLotSizeEth || 1);
+  if (window.profileSizingMode === 'fixed_amount') {
+    return 'BID';
+  }
+  const lotSize = getMmOrderLotSize(symbol);
   return `${lotSize} Lot`;
 }
 
@@ -812,9 +851,9 @@ function updateMmRowInPlace(item, sym, elRow) {
   if (elAction) {
     const inTradeStr = String(isInTrade);
     const existingBtn = elAction.querySelector('.mm-btn-1lot');
+    const btnLabel = getMmButtonLabel(sym);
     if (elRow.dataset.inTrade !== inTradeStr || !existingBtn) {
       elRow.dataset.inTrade = inTradeStr;
-      const btnLabel = getMmButtonLabel(sym);
       elAction.innerHTML = isMaxOi
         ? `<button type="button" class="mm-btn-1lot" disabled style="opacity:0.55; cursor:not-allowed; background:rgba(239,68,68,0.15); border-color:rgba(239,68,68,0.3); color:#fca5a5;" title="Delta Exchange has restricted this strike to Reduce-Only (Max Open Interest reached). Fresh positions cannot be opened.">
              <span>⛔ MAX OI</span>
@@ -826,6 +865,11 @@ function updateMmRowInPlace(item, sym, elRow) {
           : `<button type="button" class="mm-btn-1lot" data-action="open-modal" data-symbol="${sym}" onclick="open1LotMmModalBySymbol('${sym}')" title="${btnLabel} (No Stop-Loss, No Timeout • Cost-to-Cost or Wait)">
              <span>${btnLabel}</span>
            </button>`;
+    } else if (!isInTrade && !isMaxOi && window.profileSizingMode === 'fixed_amount') {
+      const spanEl = existingBtn.querySelector('span');
+      if (spanEl && spanEl.textContent !== btnLabel) {
+        spanEl.textContent = btnLabel;
+      }
     }
   }
 
@@ -1391,15 +1435,19 @@ function open1LotMmModalBySymbol(symbol) {
   }
 
   const isBtc = (item.symbol || '').includes('BTC');
-  const defaultSize = isBtc ? (window.profileLotSizeBtc || 1) : (window.profileLotSizeEth || 1);
+  const defaultSize = getMmOrderLotSize(item.symbol, recBuy);
   const inpSize = document.getElementById('mmModalInpSize');
   const noteUnit = document.getElementById('mmModalLotUnitNote');
   if (inpSize) inpSize.value = defaultSize;
-  if (noteUnit) noteUnit.textContent = isBtc ? '1 lot = 0.001 BTC' : '1 lot = 0.01 ETH';
+  if (noteUnit) {
+    noteUnit.textContent = window.profileSizingMode === 'fixed_amount'
+      ? `Fixed ₹${window.profileFixedAmountInr || 100} @ $${recBuy.toFixed(2)} (${isBtc ? '0.001 BTC' : '0.01 ETH'}/lot)`
+      : (isBtc ? '1 lot = 0.001 BTC' : '1 lot = 0.01 ETH');
+  }
 
   const btnLaunch = document.getElementById('btnLaunchMmTrade');
   if (btnLaunch) {
-    btnLaunch.textContent = `⚡ Launch MM Order (${defaultSize} Lot${defaultSize > 1 ? 's' : ''})`;
+    btnLaunch.textContent = '⚡ Launch MM Order';
   }
 
   if (modal) {
@@ -1415,7 +1463,7 @@ function onMmModalSizeChange() {
   const btnLaunch = document.getElementById('btnLaunchMmTrade');
   const size = Math.max(1, parseInt(inpSize?.value || '1'));
   if (btnLaunch) {
-    btnLaunch.textContent = `⚡ Launch MM Order (${size} Lot${size > 1 ? 's' : ''})`;
+    btnLaunch.textContent = '⚡ Launch MM Order';
   }
 }
 
@@ -1461,7 +1509,7 @@ async function confirmAndLaunch1LotTrade() {
     close1LotMmModal();
     if (btn) {
       btn.disabled = false;
-      btn.textContent = `⚡ Launch MM Order (${tradeSize} Lot${tradeSize > 1 ? 's' : ''})`;
+      btn.textContent = '⚡ Launch MM Order';
     }
     return;
   }
@@ -1472,6 +1520,9 @@ async function confirmAndLaunch1LotTrade() {
       size: tradeSize,
       entry_price: buyPrice,
       target_exit_price: sellPrice,
+      sizing_mode: window.profileSizingMode || 'fixed_lot',
+      fixed_amount_inr: window.profileFixedAmountInr || 100,
+      usd_to_inr_rate: window.profileUsdInrRate || window.usdToInrRate || 85,
       cost_to_cost_ticks: window.profileCostToCostTicks !== undefined ? window.profileCostToCostTicks : undefined,
       min_spread_pct: 0.60,
       account: activeAcct
@@ -1497,7 +1548,7 @@ async function confirmAndLaunch1LotTrade() {
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = `⚡ Launch MM Order (${tradeSize} Lot${tradeSize > 1 ? 's' : ''})`;
+      btn.textContent = '⚡ Launch MM Order';
     }
   }
 }
@@ -2283,13 +2334,21 @@ async function loadProfileSettingsForView() {
       window.profileLotSizeBtc = res.lot_size_btc || 1;
       window.profileLotSizeEth = res.lot_size_eth || 1;
       window.profileCostToCostTicks = (res.cost_to_cost_ticks !== undefined && res.cost_to_cost_ticks !== null) ? res.cost_to_cost_ticks : 2;
+      window.profileSizingMode = res.sizing_mode || 'fixed_lot';
+      window.profileFixedAmountInr = res.fixed_amount_inr || 100;
+      window.profileUsdInrRate = res.usd_to_inr_rate || window.usdToInrRate || 85;
 
       const inpBtc = document.getElementById('profileLotSizeBtc');
       const inpEth = document.getElementById('profileLotSizeEth');
       const inpC2c = document.getElementById('profileCostToCostTicks');
+      const selMode = document.getElementById('profileSizingMode');
+      const inpAmt = document.getElementById('profileFixedAmountInr');
       if (inpBtc) inpBtc.value = window.profileLotSizeBtc;
       if (inpEth) inpEth.value = window.profileLotSizeEth;
       if (inpC2c) inpC2c.value = window.profileCostToCostTicks;
+      if (selMode) selMode.value = window.profileSizingMode;
+      if (inpAmt) inpAmt.value = window.profileFixedAmountInr;
+      onProfileSizingModeChange();
 
       const cfg = res.telegram || {};
       const tokenInp = document.getElementById('tgModalBotToken');
@@ -2332,13 +2391,34 @@ function closeProfileModal() {
 // Backwards-compatibility alias
 window.closeTelegramModal = closeProfileModal;
 
+function updateProfileFixedAmountHint() {
+  const inpAmt = document.getElementById('profileFixedAmountInr');
+  const hint = document.getElementById('profileFixedAmountHint');
+  if (!hint) return;
+  const amt = Math.max(1, parseFloat(inpAmt?.value || '100') || 100);
+  const rate = Math.max(1, Number(window.profileUsdInrRate || window.usdToInrRate || 85));
+  hint.textContent = `₹${amt.toFixed(0)} ≈ $${(amt / rate).toFixed(2)} USD (@ ₹${rate}/$)`;
+}
+
+function onProfileSizingModeChange() {
+  const sel = document.getElementById('profileSizingMode');
+  const lotBox = document.getElementById('profileFixedLotBox');
+  const amtBox = document.getElementById('profileFixedAmountBox');
+  const mode = sel ? sel.value : 'fixed_lot';
+  if (lotBox) lotBox.style.display = mode === 'fixed_amount' ? 'none' : 'grid';
+  if (amtBox) amtBox.style.display = mode === 'fixed_amount' ? 'block' : 'none';
+  updateProfileFixedAmountHint();
+}
+
 /**
- * Saves User Profile (Traded Lot Sizes, Cost-to-Cost ticks) & Telegram settings to .env
+ * Saves User Profile (Traded Lot Sizes, Fixed Amount, Cost-to-Cost ticks) & Telegram settings to .env
  */
 async function saveProfileSettingsFromModal() {
   const lotBtc = Math.max(1, parseInt(document.getElementById('profileLotSizeBtc')?.value || '1'));
   const lotEth = Math.max(1, parseInt(document.getElementById('profileLotSizeEth')?.value || '1'));
   const c2cTicks = Math.max(0, parseInt(document.getElementById('profileCostToCostTicks')?.value || '2'));
+  const sizingMode = document.getElementById('profileSizingMode')?.value || 'fixed_lot';
+  const fixedAmtInr = Math.max(1, parseFloat(document.getElementById('profileFixedAmountInr')?.value || '100') || 100);
 
   const token = document.getElementById('tgModalBotToken')?.value.trim();
   const chatId = document.getElementById('tgModalChatId')?.value.trim();
@@ -2352,6 +2432,8 @@ async function saveProfileSettingsFromModal() {
       lot_size_btc: lotBtc,
       lot_size_eth: lotEth,
       cost_to_cost_ticks: c2cTicks,
+      sizing_mode: sizingMode,
+      fixed_amount_inr: fixedAmtInr,
       bot_token: token,
       chat_id: chatId,
       notify_secs: sec,
@@ -2362,6 +2444,9 @@ async function saveProfileSettingsFromModal() {
       window.profileLotSizeBtc = res.lot_size_btc || lotBtc;
       window.profileLotSizeEth = res.lot_size_eth || lotEth;
       window.profileCostToCostTicks = res.cost_to_cost_ticks !== undefined ? res.cost_to_cost_ticks : c2cTicks;
+      window.profileSizingMode = res.sizing_mode || sizingMode;
+      window.profileFixedAmountInr = res.fixed_amount_inr || fixedAmtInr;
+      window.profileUsdInrRate = res.usd_to_inr_rate || window.profileUsdInrRate || 85;
       if (typeof renderMmTableRows === 'function') {
         renderMmTableRows();
       }
@@ -2376,15 +2461,22 @@ async function saveProfileSettingsFromModal() {
         updateTgStatusBadges(res.telegram);
       }
 
+      const sizingSummary = window.profileSizingMode === 'fixed_amount'
+        ? `Fixed Amount: <strong>₹${window.profileFixedAmountInr}</strong>`
+        : `BTC: <strong>${window.profileLotSizeBtc} lot</strong>, ETH: <strong>${window.profileLotSizeEth} lot</strong>`;
+      const sizingPlain = window.profileSizingMode === 'fixed_amount'
+        ? `Fixed Amount: ₹${window.profileFixedAmountInr}`
+        : `BTC: ${window.profileLotSizeBtc} lot, ETH: ${window.profileLotSizeEth} lot`;
+
       if (fb) {
         fb.style.display = 'block';
         fb.style.background = 'rgba(16, 185, 129, 0.15)';
         fb.style.border = '1px solid rgba(16, 185, 129, 0.4)';
         fb.style.color = '#10b981';
-        fb.innerHTML = `✅ Profile &amp; Settings saved to .env! (BTC: <strong>${window.profileLotSizeBtc} lot</strong>, ETH: <strong>${window.profileLotSizeEth} lot</strong>, Cost-to-Cost Buffer: <strong>${window.profileCostToCostTicks} ticks</strong>)`;
+        fb.innerHTML = `✅ Profile &amp; Settings saved to .env! (${sizingSummary}, Cost-to-Cost Buffer: <strong>${window.profileCostToCostTicks} ticks</strong>)`;
       }
       if (typeof showToast === 'function') {
-        showToast(`Profile & Settings saved! BTC: ${window.profileLotSizeBtc} lot, ETH: ${window.profileLotSizeEth} lot, C2C Cushion: ${window.profileCostToCostTicks} ticks`, 'success');
+        showToast(`Profile & Settings saved! ${sizingPlain}, C2C Cushion: ${window.profileCostToCostTicks} ticks`, 'success');
       }
     } else {
       if (fb) {

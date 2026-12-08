@@ -1153,12 +1153,20 @@
             </div>
           </div>
 
-          <!-- Traded Lot Sizes -->
+          <!-- Traded Sizing Mode & Lot / Amount Settings -->
           <div>
-            <div style="font-size: 0.8rem; font-weight: 700; color: #e2e8f0; margin-bottom: 8px;">
-              Default Traded Lot Sizes (Auto-Trade &amp; 1-Click Orders)
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 10px; flex-wrap: wrap;">
+              <div style="font-size: 0.8rem; font-weight: 700; color: #e2e8f0;">
+                Trade Sizing Mode (Auto-Trade &amp; 1-Click Orders)
+              </div>
+              <select id="profileSizingMode" onchange="onProfileSizingModeChange()"
+                style="background: #0b0e14; border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 6px; padding: 5px 10px; color: #38bdf8; font-weight: 700; font-size: 0.78rem; cursor: pointer;">
+                <option value="fixed_lot">Fixed Lot Size (BTC / ETH)</option>
+                <option value="fixed_amount">Fixed Amount (₹ INR)</option>
+              </select>
             </div>
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+
+            <div id="profileFixedLotBox" style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
               <!-- BTC Lot Size -->
               <div
                 style="background: rgba(0,0,0,0.3); border: 1px solid rgba(245, 158, 11, 0.25); border-radius: 8px; padding: 12px;">
@@ -1183,6 +1191,21 @@
                   style="width: 100%; background: #0b0e14; border: 1px solid rgba(56, 189, 248, 0.4); border-radius: 6px; padding: 8px 10px; color: #38bdf8; font-weight: 700; font-family: monospace; font-size: 1.1rem;"
                   placeholder="1" />
                 <div style="font-size: 0.68rem; color: #64748b; margin-top: 5px;">1 lot = 0.01 ETH contract</div>
+              </div>
+            </div>
+
+            <div id="profileFixedAmountBox"
+              style="display: none; background: rgba(0,0,0,0.3); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 8px; padding: 12px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                <label style="font-size: 0.78rem; color: #10b981; font-weight: 700;">Fixed Trade Amount (₹ INR):</label>
+                <span id="profileFixedAmountHint" style="font-size: 0.68rem; color: #94a3b8; font-family: monospace;">Applies to both BTC &amp; ETH</span>
+              </div>
+              <input type="number" min="1" step="10" id="profileFixedAmountInr" value="100"
+                oninput="updateProfileFixedAmountHint()"
+                style="width: 100%; background: #0b0e14; border: 1px solid rgba(16, 185, 129, 0.45); border-radius: 6px; padding: 8px 10px; color: #10b981; font-weight: 700; font-family: monospace; font-size: 1.1rem;"
+                placeholder="100" />
+              <div style="font-size: 0.68rem; color: #94a3b8; margin-top: 5px;">
+                Automatically converts ₹ amount to lots for each strike and dynamically adjusts open BUY lots as bid price moves (no cap).
               </div>
             </div>
           </div>
@@ -1975,7 +1998,7 @@
   <script src="/static/js/multileg.js?v=3.4.1"></script>
   <script src="/static/js/option_order_modal.js?v=3.7.0"></script>
   <script src="/static/js/optionchain.js?v=3.7.0"></script>
-  <script src="/static/js/mm_strikes.js?v=4.5.7"></script>
+  <script src="/static/js/mm_strikes.js?v=4.6.0"></script>
   <script src="/static/js/app.js?v=4.5.1"></script>
 </body>
 

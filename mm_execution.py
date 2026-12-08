@@ -200,10 +200,23 @@ class MMTradeCycle:
         max_chase_ticks: int = None,
         account: str = None,
         client: DeltaRestClient = None,
-        trade_id: str = None
+        trade_id: str = None,
+        sizing_mode: str = None,
+        fixed_amount_inr: float = None,
+        usd_to_inr_rate: float = None
     ):
         self.trade_id = trade_id or f"mm_{int(time.time())}_{uuid.uuid4().hex[:6]}"
         self.symbol = symbol.strip().upper()
+        raw_mode = (sizing_mode or os.getenv("MM_SIZING_MODE", "fixed_lot") or "fixed_lot").strip().lower()
+        self.sizing_mode = raw_mode if raw_mode in ("fixed_lot", "fixed_amount") else "fixed_lot"
+        try:
+            self.fixed_amount_inr = max(1.0, float(fixed_amount_inr if fixed_amount_inr is not None else os.getenv("MM_FIXED_AMOUNT_INR", "100.0")))
+        except (TypeError, ValueError):
+            self.fixed_amount_inr = 100.0
+        try:
+            self.usd_to_inr_rate = max(1.0, float(usd_to_inr_rate if usd_to_inr_rate is not None else 85.0))
+        except (TypeError, ValueError):
+            self.usd_to_inr_rate = 85.0
         self.total_size = int(size) if size else 1
         self.size = self.total_size
         self.buy_filled_qty = 0
@@ -643,6 +656,9 @@ class MMTradeCycle:
             "sell_unfilled_qty": self.sell_unfilled_qty,
             "buy_placed_qty": getattr(self, "buy_placed_qty", self.total_size),
             "sell_placed_qty": self.sell_placed_qty,
+            "sizing_mode": getattr(self, "sizing_mode", "fixed_lot"),
+            "fixed_amount_inr": getattr(self, "fixed_amount_inr", 100.0),
+            "usd_to_inr_rate": getattr(self, "usd_to_inr_rate", 85.0),
             "product_id": self.product_id,
             "tick_size": self.tick_size,
             "contract_value": self.contract_value,
@@ -699,6 +715,9 @@ class MMTradeCycle:
             "sell_unfilled_qty": self.sell_unfilled_qty,
             "buy_placed_qty": getattr(self, "buy_placed_qty", self.total_size),
             "sell_placed_qty": self.sell_placed_qty,
+            "sizing_mode": getattr(self, "sizing_mode", "fixed_lot"),
+            "fixed_amount_inr": getattr(self, "fixed_amount_inr", 100.0),
+            "usd_to_inr_rate": getattr(self, "usd_to_inr_rate", 85.0),
             "product_id": self.product_id,
             "tick_size": self.tick_size,
             "contract_value": self.contract_value,
@@ -1737,13 +1756,17 @@ class MMTradeCycle:
             order_total_size = max(1, int(order_total_size))
 
             # If cur_order was retrieved, ensure order_total_size is at least the existing order size on exchange
-            if cur_order and cur_order.get("size"):
+            # (unless Fixed Amount sizing dynamically adjusted the BUY order size for the new price)
+            is_dyn_buy = (side == "buy" and getattr(self, "sizing_mode", "fixed_lot") == "fixed_amount")
+            if not is_dyn_buy and cur_order and cur_order.get("size"):
                 try:
                     cur_sz = int(float(cur_order.get("size")))
                     if cur_sz > 0:
                         order_total_size = max(order_total_size, cur_sz)
                 except Exception:
                     pass
+            elif is_dyn_buy:
+                order_total_size = max(self.buy_filled_qty + 1, int(self.total_size))
 
             # 2. Try Delta REST edit_order (only if order_id is valid and belongs to this product)
             # IMPORTANT: For Delta Exchange PUT /v2/orders, 'size' represents the CUMULATIVE TOTAL SIZE
@@ -2119,6 +2142,18 @@ class MMTradeCycle:
             self.max_entry_price = align_price(safe_ceiling, self.tick_size)
 
         self.buy_limit_price = valid_price
+
+        if getattr(self, "sizing_mode", "fixed_lot") == "fixed_amount" and valid_price > 0:
+            calc_lots = self.compute_fixed_amount_total_buy_lots(valid_price)
+            if calc_lots != self.total_size:
+                self.total_size = calc_lots
+                self.size = calc_lots
+                self.buy_placed_qty = calc_lots
+                self.buy_unfilled_qty = calc_lots
+                self.log(
+                    f"[FIXED AMOUNT SIZING] ₹{self.fixed_amount_inr:.0f} @ ${valid_price} "
+                    f"(Rate ₹{self.usd_to_inr_rate}/USD, CV={self.contract_value}) -> {calc_lots} lots"
+                )
 
         # Verify if an open BUY order ALREADY exists on Delta Exchange before placing
         try:
@@ -2786,6 +2821,29 @@ class MMTradeCycle:
             finally:
                 self._is_replacing_order = False
 
+    def compute_fixed_amount_total_buy_lots(self, price_usd: float) -> int:
+        """
+        Computes cumulative BUY lot count for Fixed Amount (INR) mode (no max cap, min 1).
+        Accounts for already-spent INR on partial fills so remaining unfilled lots fit the remaining budget.
+        """
+        try:
+            px = float(price_usd or 0.0)
+        except (TypeError, ValueError):
+            px = 0.0
+        cv = float(getattr(self, "contract_value", 0.001) or 0.001)
+        rate = max(1.0, float(getattr(self, "usd_to_inr_rate", 85.0) or 85.0))
+        amt_inr = max(1.0, float(getattr(self, "fixed_amount_inr", 100.0) or 100.0))
+        target_usd = amt_inr / rate
+        filled = max(0, int(getattr(self, "buy_filled_qty", 0) or 0))
+        avg_buy = float(getattr(self, "weighted_buy_price", 0.0) or getattr(self, "buy_fill_price", 0.0) or px or 0.0)
+        spent_usd = filled * avg_buy * cv
+        remaining_usd = max(0.0, target_usd - spent_usd)
+        per_lot_usd = px * cv
+        remaining_lots = int(math.floor(remaining_usd / per_lot_usd)) if per_lot_usd > 0 else 0
+        if filled == 0:
+            return max(1, remaining_lots)
+        return max(filled, filled + max(0, remaining_lots))
+
     def _get_spot_symbol(self) -> str | None:
         sym_u = (self.symbol or "").upper()
         if "-BTC-" in sym_u or "BTC" in sym_u:
@@ -2970,6 +3028,18 @@ class MMTradeCycle:
                     else:
                         self.buy_peg_status = f"RETREATING_DOWN_{ideal_buy}"
                         self.log(f"[TWO-WAY BID PEG] Market bids retreated to {comp_bid}. Dropping BUY limit DOWN from {self.buy_limit_price} to {ideal_buy} to protect against adverse drop!")
+                    if getattr(self, "sizing_mode", "fixed_lot") == "fixed_amount" and not is_manual_buy:
+                        new_total = self.compute_fixed_amount_total_buy_lots(ideal_buy)
+                        if new_total > self.buy_filled_qty and new_total != self.total_size:
+                            self.total_size = new_total
+                            self.buy_placed_qty = new_total
+                            self.buy_unfilled_qty = max(0, new_total - self.buy_filled_qty)
+                            if self.buy_filled_qty == 0:
+                                self.size = new_total
+                            self.log(
+                                f"[FIXED AMOUNT SIZING] Adjusted BUY size to {self.buy_unfilled_qty} open lots "
+                                f"(Total: {new_total}) @ ${ideal_buy} for ₹{self.fixed_amount_inr:.0f} budget."
+                            )
                     self.upload_limit_price(ideal_buy, side="buy", is_manual=False)
         else:
             # If all competitor bids disappeared from the book, and our price had floated UP above initial entry (or Mark Cap),
@@ -3644,7 +3714,10 @@ class DeltaMMEngine:
         min_spread_ticks: float = None,
         min_spread: float = None,
         max_chase_ticks: int = None,
-        account: str = None
+        account: str = None,
+        sizing_mode: str = None,
+        fixed_amount_inr: float = None,
+        usd_to_inr_rate: float = None
     ) -> MMTradeCycle:
         """Creates and launches a new 1-lot MM trade cycle with Two-Way Floating Peg and Live 60% Spread Guard."""
         norm_sym = symbol.strip().upper()
@@ -3683,7 +3756,10 @@ class DeltaMMEngine:
                 min_spread_ticks=min_spread_ticks,
                 min_spread=min_spread,
                 max_chase_ticks=max_chase_ticks,
-                account=account
+                account=account,
+                sizing_mode=sizing_mode,
+                fixed_amount_inr=fixed_amount_inr,
+                usd_to_inr_rate=usd_to_inr_rate
             )
             cycle.on_state_change = self.on_cycle_state_changed
             self.active_cycles[cycle.trade_id] = cycle
