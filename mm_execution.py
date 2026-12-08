@@ -2974,10 +2974,30 @@ class MMTradeCycle:
                     )
                 return
 
-            if comp_ask and (comp_bid + self.tick_size) < comp_ask:
-                ideal_buy = align_price(comp_bid + self.tick_size, self.tick_size)
+            open_inv = max(0, int(getattr(self, "buy_filled_qty", 0) or 0) - int(getattr(self, "sell_filled_qty", 0) or 0))
+            ref_total = max(1, int(getattr(self, "total_size", 1) or 1))
+            inv_ratio = open_inv / ref_total
+            try:
+                skew_pct = float(os.getenv("MM_INV_SKEW_PCT", "0.50") or 0.0)
+                base_skew_ticks = max(1, int(os.getenv("MM_INV_SKEW_TICKS", "1") or 1))
+            except (TypeError, ValueError):
+                skew_pct, base_skew_ticks = 0.50, 1
+
+            if skew_pct > 0 and open_inv > 0 and inv_ratio >= skew_pct and not is_manual_buy:
+                skew_ticks = (base_skew_ticks * 2) if inv_ratio >= 0.80 else base_skew_ticks
+                ideal_buy = max(self.tick_size, align_price(comp_bid - (skew_ticks * self.tick_size), self.tick_size))
+                if not getattr(self, "_inv_skew_logged", False):
+                    self._inv_skew_logged = True
+                    self.log(
+                        f"[INVENTORY SKEW] Holding {open_inv}/{ref_total} open lots ({inv_ratio*100:.0f}%). "
+                        f"Stepping BUY passive -{skew_ticks} tick(s) below bid ({comp_bid} -> {ideal_buy}) instead of chasing #1."
+                    )
             else:
-                ideal_buy = align_price(comp_bid, self.tick_size)
+                self._inv_skew_logged = False
+                if comp_ask and (comp_bid + self.tick_size) < comp_ask:
+                    ideal_buy = align_price(comp_bid + self.tick_size, self.tick_size)
+                else:
+                    ideal_buy = align_price(comp_bid, self.tick_size)
 
             # -----------------------------------------------------------------
             # SPREAD GUARD CHECK 2: Ideal Buy must leave at least 60% spread from Ask
