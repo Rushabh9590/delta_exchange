@@ -38,6 +38,7 @@ import math
 import uuid
 import logging
 import threading
+from collections import deque
 from decimal import Decimal
 from datetime import datetime, timezone
 from pathlib import Path
@@ -291,6 +292,9 @@ class MMTradeCycle:
         self.current_bid = None
         self.current_ask = None
         self.current_ltp = None
+        self.current_mark_price = None
+        self._spot_samples = deque(maxlen=60)
+        self._spot_guard_until = 0.0
         self.realized_pnl = 0.0
         self.unrealized_pnl = 0.0
         self.trade_fills = []
@@ -1048,9 +1052,11 @@ class MMTradeCycle:
                 self.log(f"Warning: Could not connect to private WebSocket on recovery ({ws_err}).")
                 self.private_ws = None
 
-            # 2. Connect to Public WebSocket Market Stream (L1 Top-of-Book)
+            # 2. Connect to Public WebSocket Market Stream (L1 Top-of-Book + underlying spot)
             try:
-                self.public_ws = get_public_ws_manager(symbols=[self.symbol])
+                spot_sym = self._get_spot_symbol()
+                ws_syms = [self.symbol, spot_sym] if spot_sym else [self.symbol]
+                self.public_ws = get_public_ws_manager(symbols=ws_syms)
                 self.log(f"Recovered cycle subscribed {self.symbol} to real-time L1 top-of-book stream.")
             except Exception:
                 self.public_ws = None
@@ -1072,7 +1078,13 @@ class MMTradeCycle:
             ws_quote = self.public_ws.get_latest_quote(self.symbol)
             bid = ws_quote.get("bid")
             ask = ws_quote.get("ask")
-            ltp = ws_quote.get("ltp") or ws_quote.get("mark_price")
+            mark_val = ws_quote.get("mark_price")
+            if mark_val is not None:
+                try:
+                    self.current_mark_price = float(mark_val)
+                except (TypeError, ValueError):
+                    pass
+            ltp = ws_quote.get("ltp") or mark_val
             if bid is not None and ask is not None:
                 self.current_bid = float(bid)
                 self.current_ask = float(ask)
@@ -1087,7 +1099,13 @@ class MMTradeCycle:
             quotes = ticker.get("quotes") or {}
             bid = float(quotes.get("best_bid")) if quotes.get("best_bid") else None
             ask = float(quotes.get("best_ask")) if quotes.get("best_ask") else None
-            ltp = float(ticker.get("close") or ticker.get("mark_price") or 0.0)
+            mark_raw = ticker.get("mark_price")
+            if mark_raw is not None:
+                try:
+                    self.current_mark_price = float(mark_raw)
+                except (TypeError, ValueError):
+                    pass
+            ltp = float(ticker.get("close") or mark_raw or 0.0)
 
             self.current_bid = bid
             self.current_ask = ask
@@ -2000,9 +2018,11 @@ class MMTradeCycle:
                 self.log(f"Warning: Could not connect to private WebSocket ({ws_err}). Falling back to REST polling.")
                 self.private_ws = None
 
-            # 2. Connect to Public WebSocket Market Stream (L1 real-time top-of-book for sub-10ms pegging)
+            # 2. Connect to Public WebSocket Market Stream (L1 real-time top-of-book + underlying spot)
             try:
-                self.public_ws = get_public_ws_manager(symbols=[self.symbol])
+                spot_sym = self._get_spot_symbol()
+                ws_syms = [self.symbol, spot_sym] if spot_sym else [self.symbol]
+                self.public_ws = get_public_ws_manager(symbols=ws_syms)
                 self.log(f"Subscribed {self.symbol} to real-time L1 top-of-book (ob_l1) WebSocket stream.")
             except Exception as ws_err:
                 self.log(f"Notice: Using REST orderbook for pegging ({ws_err}).")
@@ -2766,6 +2786,84 @@ class MMTradeCycle:
             finally:
                 self._is_replacing_order = False
 
+    def _get_spot_symbol(self) -> str | None:
+        sym_u = (self.symbol or "").upper()
+        if "-BTC-" in sym_u or "BTC" in sym_u:
+            return "BTCUSD"
+        if "-ETH-" in sym_u or "ETH" in sym_u:
+            return "ETHUSD"
+        return None
+
+    def _evaluate_buy_guards(self, now: float) -> tuple[float | None, bool, str]:
+        """
+        Evaluates adverse-selection protections for BUY quoting:
+        1. Mark-Price Cap: caps BUY below `mark_price * MM_BUY_MARK_CAP_PCT` (default 0.90).
+        2. Spot-Move BUY Guard: detects rapid adverse underlying BTC/ETH moves over
+           `MM_SPOT_GUARD_WINDOW_SEC` (default 2.5s) and pauses upward BUY chasing for
+           `MM_SPOT_GUARD_COOLDOWN_SEC` (default 8.0s).
+        Returns: (mark_buy_cap, spot_guard_active, spot_trigger_msg)
+        """
+        mark_buy_cap = None
+        try:
+            mark_cap_pct = float(os.getenv("MM_BUY_MARK_CAP_PCT", "0.90") or 0.0)
+        except (TypeError, ValueError):
+            mark_cap_pct = 0.90
+        mark_px = getattr(self, "current_mark_price", None)
+        if mark_cap_pct > 0 and mark_px and mark_px > 0:
+            mark_buy_cap = max(self.tick_size, align_price(mark_px * mark_cap_pct, self.tick_size))
+
+        if not hasattr(self, "_spot_samples") or self._spot_samples is None:
+            self._spot_samples = deque(maxlen=60)
+        if not hasattr(self, "_spot_guard_until"):
+            self._spot_guard_until = 0.0
+
+        trigger_msg = ""
+        try:
+            spot_guard_pct = float(os.getenv("MM_SPOT_GUARD_PCT", "0.20") or 0.0)
+            spot_window_sec = float(os.getenv("MM_SPOT_GUARD_WINDOW_SEC", "2.5") or 2.5)
+            spot_cooldown_sec = float(os.getenv("MM_SPOT_GUARD_COOLDOWN_SEC", "8.0") or 8.0)
+        except (TypeError, ValueError):
+            spot_guard_pct, spot_window_sec, spot_cooldown_sec = 0.20, 2.5, 8.0
+
+        spot_sym = self._get_spot_symbol()
+        if spot_guard_pct > 0 and spot_sym and self.public_ws:
+            spot_q = self.public_ws.get_latest_quote(spot_sym) or {}
+            spot_raw = spot_q.get("spot_price") or spot_q.get("mark_price") or spot_q.get("ltp")
+            if not spot_raw:
+                opt_q = self.public_ws.get_latest_quote(self.symbol) or {}
+                spot_raw = opt_q.get("spot_price")
+            try:
+                spot_px = float(spot_raw) if spot_raw else 0.0
+            except (TypeError, ValueError):
+                spot_px = 0.0
+
+            if spot_px > 0:
+                self._spot_samples.append((now, spot_px))
+                cutoff = now - max(0.5, spot_window_sec)
+                while len(self._spot_samples) > 1 and self._spot_samples[0][0] < cutoff:
+                    self._spot_samples.popleft()
+
+                oldest_ts, oldest_px = self._spot_samples[0]
+                if oldest_px > 0 and (now - oldest_ts) >= 0.15:
+                    pct_move = ((spot_px - oldest_px) / oldest_px) * 100.0
+                    sym_u = (self.symbol or "").upper()
+                    is_call = sym_u.startswith("C-")
+                    is_put = sym_u.startswith("P-")
+                    adverse_move = (is_call and pct_move <= -spot_guard_pct) or (is_put and pct_move >= spot_guard_pct)
+                    if adverse_move:
+                        was_active = now < self._spot_guard_until
+                        self._spot_guard_until = now + max(1.0, spot_cooldown_sec)
+                        if not was_active:
+                            opt_type = "CALL" if is_call else "PUT"
+                            trigger_msg = (
+                                f"[SPOT-MOVE BUY GUARD] {spot_sym} moved {pct_move:+.2f}% in {now - oldest_ts:.1f}s "
+                                f"against {opt_type} ({oldest_px:.1f} -> {spot_px:.1f}). "
+                                f"Pausing BUY chase for {spot_cooldown_sec:.0f}s."
+                            )
+
+        spot_guard_active = now < self._spot_guard_until
+        return mark_buy_cap, spot_guard_active, trigger_msg
+
     def _peg_buy_order(self, now: float):
         """Dynamically floats BUY order with market bids while preventing adverse selection via Minimum Spread Guard."""
         if not self.buy_order_id or self.buy_unfilled_qty <= 0:
@@ -2775,6 +2873,11 @@ class MMTradeCycle:
         comp_ask = self.get_external_best_ask()
         self.competitor_bid = comp_bid
         self.competitor_ask = comp_ask
+
+        mark_buy_cap, spot_guard_active, spot_trigger_msg = self._evaluate_buy_guards(now)
+        if spot_trigger_msg:
+            self.buy_peg_status = "GUARD_SPOT_MOVE"
+            self.log(spot_trigger_msg)
 
         # If user manually set buy price, treat it as an upper ceiling (never chase above manual_buy_price),
         # while still allowing Two-Way Bid Peg to retreat DOWN if competitor bids drop below it.
@@ -2825,20 +2928,38 @@ class MMTradeCycle:
                 ideal_buy = live_max_ceiling
 
             # -----------------------------------------------------------------
-            # SPREAD GUARD CHECK 3: Max Entry Ceiling, Manual Cap & Chase Cap Guard
+            # SPREAD GUARD CHECK 3: Max Entry Ceiling, Mark-Price Cap & Manual Cap
             # -----------------------------------------------------------------
             effective_ceiling = min(self.max_entry_price, live_max_ceiling) if (self.max_entry_price and live_max_ceiling) else (self.max_entry_price or live_max_ceiling)
+            if mark_buy_cap is not None:
+                effective_ceiling = min(effective_ceiling, mark_buy_cap) if effective_ceiling else mark_buy_cap
             if manual_buy_cap is not None:
                 effective_ceiling = min(effective_ceiling, manual_buy_cap) if effective_ceiling else manual_buy_cap
             if effective_ceiling and ideal_buy > effective_ceiling:
-                if self.buy_peg_status != "GUARD_MAX_ENTRY_REACHED":
-                    self.buy_peg_status = "GUARD_MAX_ENTRY_REACHED"
-                    cap_label = f"Manual Cap ({effective_ceiling})" if (manual_buy_cap is not None and effective_ceiling == manual_buy_cap) else f"60% Spread Ceiling ({effective_ceiling})"
+                is_mark_cap = (mark_buy_cap is not None and effective_ceiling == mark_buy_cap)
+                status_key = "GUARD_MARK_CAP_REACHED" if is_mark_cap else "GUARD_MAX_ENTRY_REACHED"
+                if self.buy_peg_status != status_key:
+                    self.buy_peg_status = status_key
+                    if manual_buy_cap is not None and effective_ceiling == manual_buy_cap:
+                        cap_label = f"Manual Cap ({effective_ceiling})"
+                    elif is_mark_cap:
+                        cap_label = f"Mark-Price Cap ({effective_ceiling}, Mark={self.current_mark_price:.2f})"
+                    else:
+                        cap_label = f"60% Spread Ceiling ({effective_ceiling})"
                     self.log(
-                        f"[60% SPREAD GUARD] Competitor bid {comp_bid} requires outbid to {ideal_buy}, "
+                        f"[BUY CAP GUARD] Competitor bid {comp_bid} requires outbid to {ideal_buy}, "
                         f"which exceeds {cap_label}. Chasing capped at {effective_ceiling}."
                     )
                 ideal_buy = effective_ceiling
+
+            if spot_guard_active:
+                # During rapid adverse spot move: block any upward chase; allow stepping DOWN
+                if ideal_buy > self.buy_limit_price:
+                    retreat_candidates = [p for p in (mark_buy_cap, self.initial_entry_price) if p and p < self.buy_limit_price]
+                    if retreat_candidates:
+                        ideal_buy = min(retreat_candidates)
+                    else:
+                        return
 
             if ideal_buy > 0 and abs(ideal_buy - self.buy_limit_price) >= (self.tick_size * 0.99):
                 if now - self.last_edit_time >= self.edit_debounce_sec:
@@ -2851,15 +2972,18 @@ class MMTradeCycle:
                         self.log(f"[TWO-WAY BID PEG] Market bids retreated to {comp_bid}. Dropping BUY limit DOWN from {self.buy_limit_price} to {ideal_buy} to protect against adverse drop!")
                     self.upload_limit_price(ideal_buy, side="buy", is_manual=False)
         else:
-            # If all competitor bids disappeared from the book, and our price had floated UP above initial entry,
-            # retreat back down to our initial entry price so we are not stranded at an inflated price!
-            if self.initial_entry_price and self.buy_limit_price > self.initial_entry_price:
-                ideal_buy = self.initial_entry_price
+            # If all competitor bids disappeared from the book, and our price had floated UP above initial entry (or Mark Cap),
+            # retreat back down so we are not stranded at an inflated price!
+            retreat_floor = self.initial_entry_price
+            if mark_buy_cap is not None and (not retreat_floor or mark_buy_cap < retreat_floor):
+                retreat_floor = mark_buy_cap
+            if retreat_floor and self.buy_limit_price > retreat_floor:
+                ideal_buy = retreat_floor
                 if abs(ideal_buy - self.buy_limit_price) >= (self.tick_size * 0.99):
                     if now - self.last_edit_time >= self.edit_debounce_sec:
                         self.last_edit_time = now
                         self.buy_peg_status = f"RETREATING_DOWN_{ideal_buy}"
-                        self.log(f"[TWO-WAY BID PEG] All competitor bids disappeared. Dropping BUY limit DOWN from {self.buy_limit_price} back to initial entry {ideal_buy}!")
+                        self.log(f"[TWO-WAY BID PEG] All competitor bids disappeared. Dropping BUY limit DOWN from {self.buy_limit_price} back to safe level {ideal_buy}!")
                         self.upload_limit_price(ideal_buy, side="buy", is_manual=False)
             else:
                 self.buy_peg_status = f"TRACKING_BID_{self.buy_limit_price}"
