@@ -1372,6 +1372,17 @@ def _read_profile_sizing_from_env() -> dict:
     except (ValueError, TypeError):
         fixed_amount_inr = 100.0
 
+    raw_mc_en = str(os.getenv("MM_MARK_CAP_ENABLED", "true")).strip("'\" \t\r\n").lower()
+    mark_cap_enabled = raw_mc_en in ("true", "1", "yes", "on")
+
+    try:
+        raw_mc_pct = str(os.getenv("MM_BUY_MARK_CAP_PCT", "0.90")).strip("'\" \t\r\n")
+        buy_mark_cap_pct = float(raw_mc_pct)
+        if buy_mark_cap_pct <= 0 or buy_mark_cap_pct > 1.5:
+            buy_mark_cap_pct = 0.90
+    except (ValueError, TypeError):
+        buy_mark_cap_pct = 0.90
+
     return {
         "lot_size_btc": lot_btc,
         "lot_size_eth": lot_eth,
@@ -1379,6 +1390,8 @@ def _read_profile_sizing_from_env() -> dict:
         "sizing_mode": sizing_mode,
         "fixed_amount_inr": fixed_amount_inr,
         "usd_to_inr_rate": _CACHED_USD_INR_RATE,
+        "mark_cap_enabled": mark_cap_enabled,
+        "buy_mark_cap_pct": buy_mark_cap_pct,
     }
 
 
@@ -1421,6 +1434,8 @@ def update_profile_settings():
         c2c_ticks = data.get("cost_to_cost_ticks")
         sizing_mode = data.get("sizing_mode")
         fixed_amount_inr = data.get("fixed_amount_inr")
+        mark_cap_enabled = data.get("mark_cap_enabled")
+        buy_mark_cap_pct = data.get("buy_mark_cap_pct")
         
         if lot_btc is not None:
             try:
@@ -1472,6 +1487,25 @@ def update_profile_settings():
                 except TypeError:
                     set_key(env_file, "MM_FIXED_AMOUNT_INR", str(val_amt))
                 os.environ["MM_FIXED_AMOUNT_INR"] = str(val_amt)
+            except (ValueError, TypeError):
+                pass
+
+        if mark_cap_enabled is not None:
+            mc_str = "true" if str(mark_cap_enabled).strip().lower() in ("true", "1", "yes", "on") else "false"
+            try:
+                set_key(env_file, "MM_MARK_CAP_ENABLED", mc_str, quote_mode="never")
+            except TypeError:
+                set_key(env_file, "MM_MARK_CAP_ENABLED", mc_str)
+            os.environ["MM_MARK_CAP_ENABLED"] = mc_str
+
+        if buy_mark_cap_pct is not None:
+            try:
+                val_mc = round(min(1.5, max(0.10, float(str(buy_mark_cap_pct).strip("'\" \t\r\n")))), 2)
+                try:
+                    set_key(env_file, "MM_BUY_MARK_CAP_PCT", str(val_mc), quote_mode="never")
+                except TypeError:
+                    set_key(env_file, "MM_BUY_MARK_CAP_PCT", str(val_mc))
+                os.environ["MM_BUY_MARK_CAP_PCT"] = str(val_mc)
             except (ValueError, TypeError):
                 pass
 

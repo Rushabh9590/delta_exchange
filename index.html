@@ -1209,6 +1209,28 @@
               </div>
             </div>
           </div>
+
+          <!-- Mark-Price BUY Cap Guard -->
+          <div
+            style="background: rgba(245, 158, 11, 0.06); border: 1px solid rgba(245, 158, 11, 0.25); border-radius: 10px; padding: 14px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <label for="profileMarkCapEnabled"
+                style="font-size: 0.82rem; color: #fbbf24; font-weight: 700; display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                <input type="checkbox" id="profileMarkCapEnabled" checked
+                  style="width: 16px; height: 16px; accent-color: #f59e0b; cursor: pointer;" />
+                <span>🛡️ Mark-Price BUY Cap (GUARD_MARK_CAP_REACHED)</span>
+              </label>
+              <div style="display: flex; align-items: center; gap: 6px;">
+                <span style="font-size: 0.72rem; color: #94a3b8;">Max % of Mark:</span>
+                <input type="number" min="10" max="150" step="5" id="profileMarkCapPct" value="90"
+                  style="width: 72px; background: #0b0e14; border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 6px; padding: 5px 8px; color: #fbbf24; font-weight: 700; font-family: monospace; font-size: 0.9rem; text-align: center;" />
+                <span style="font-size: 0.75rem; color: #94a3b8;">%</span>
+              </div>
+            </div>
+            <div style="font-size: 0.7rem; color: #94a3b8; margin-top: 6px; line-height: 1.4;">
+              When enabled, BUY pegging will not chase above <code>Mark Price × Cap%</code> (e.g. 90%). Uncheck to disable Mark-Price Cap completely.
+            </div>
+          </div>
         </div>
 
         <!-- CARD 2: TELEGRAM ALERTS CONFIGURATION -->
@@ -1998,7 +2020,7 @@
   <script src="/static/js/multileg.js?v=3.4.1"></script>
   <script src="/static/js/option_order_modal.js?v=3.7.0"></script>
   <script src="/static/js/optionchain.js?v=3.7.0"></script>
-  <script src="/static/js/mm_strikes.js?v=4.6.0"></script>
+  <script src="/static/js/mm_strikes.js?v=4.6.1"></script>
   <script src="/static/js/app.js?v=4.5.1"></script>
 </body>
 

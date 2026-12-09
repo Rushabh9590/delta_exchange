@@ -123,6 +123,10 @@ async function initMarketMakingModule() {
         if (inpC2c) inpC2c.value = window.profileCostToCostTicks;
         if (selMode) selMode.value = window.profileSizingMode;
         if (inpAmt) inpAmt.value = window.profileFixedAmountInr;
+        const chkMc = document.getElementById('profileMarkCapEnabled');
+        const inpMc = document.getElementById('profileMarkCapPct');
+        if (chkMc) chkMc.checked = profRes.mark_cap_enabled !== false;
+        if (inpMc && profRes.buy_mark_cap_pct) inpMc.value = Math.round(profRes.buy_mark_cap_pct * 100);
         if (typeof onProfileSizingModeChange === 'function') onProfileSizingModeChange();
 
         if (typeof renderMmTableRows === 'function') {
@@ -2348,6 +2352,10 @@ async function loadProfileSettingsForView() {
       if (inpC2c) inpC2c.value = window.profileCostToCostTicks;
       if (selMode) selMode.value = window.profileSizingMode;
       if (inpAmt) inpAmt.value = window.profileFixedAmountInr;
+      const chkMc = document.getElementById('profileMarkCapEnabled');
+      const inpMc = document.getElementById('profileMarkCapPct');
+      if (chkMc) chkMc.checked = res.mark_cap_enabled !== false;
+      if (inpMc && res.buy_mark_cap_pct) inpMc.value = Math.round(res.buy_mark_cap_pct * 100);
       onProfileSizingModeChange();
 
       const cfg = res.telegram || {};
@@ -2419,6 +2427,9 @@ async function saveProfileSettingsFromModal() {
   const c2cTicks = Math.max(0, parseInt(document.getElementById('profileCostToCostTicks')?.value || '2'));
   const sizingMode = document.getElementById('profileSizingMode')?.value || 'fixed_lot';
   const fixedAmtInr = Math.max(1, parseFloat(document.getElementById('profileFixedAmountInr')?.value || '100') || 100);
+  const markCapEnabled = document.getElementById('profileMarkCapEnabled')?.checked !== false;
+  const markCapPctInput = Math.min(150, Math.max(10, parseFloat(document.getElementById('profileMarkCapPct')?.value || '90') || 90));
+  const buyMarkCapPct = Number((markCapPctInput / 100).toFixed(2));
 
   const token = document.getElementById('tgModalBotToken')?.value.trim();
   const chatId = document.getElementById('tgModalChatId')?.value.trim();
@@ -2434,6 +2445,8 @@ async function saveProfileSettingsFromModal() {
       cost_to_cost_ticks: c2cTicks,
       sizing_mode: sizingMode,
       fixed_amount_inr: fixedAmtInr,
+      mark_cap_enabled: markCapEnabled,
+      buy_mark_cap_pct: buyMarkCapPct,
       bot_token: token,
       chat_id: chatId,
       notify_secs: sec,

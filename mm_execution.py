@@ -2862,13 +2862,15 @@ class MMTradeCycle:
         Returns: (mark_buy_cap, spot_guard_active, spot_trigger_msg)
         """
         mark_buy_cap = None
-        try:
-            mark_cap_pct = float(os.getenv("MM_BUY_MARK_CAP_PCT", "0.90") or 0.0)
-        except (TypeError, ValueError):
-            mark_cap_pct = 0.90
-        mark_px = getattr(self, "current_mark_price", None)
-        if mark_cap_pct > 0 and mark_px and mark_px > 0:
-            mark_buy_cap = max(self.tick_size, align_price(mark_px * mark_cap_pct, self.tick_size))
+        mark_cap_enabled = str(os.getenv("MM_MARK_CAP_ENABLED", "true")).strip("'\" \t\r\n").lower() in ("true", "1", "yes", "on")
+        if mark_cap_enabled:
+            try:
+                mark_cap_pct = float(os.getenv("MM_BUY_MARK_CAP_PCT", "0.90") or 0.0)
+            except (TypeError, ValueError):
+                mark_cap_pct = 0.90
+            mark_px = getattr(self, "current_mark_price", None)
+            if mark_cap_pct > 0 and mark_px and mark_px > 0:
+                mark_buy_cap = max(self.tick_size, align_price(mark_px * mark_cap_pct, self.tick_size))
 
         if not hasattr(self, "_spot_samples") or self._spot_samples is None:
             self._spot_samples = deque(maxlen=60)
