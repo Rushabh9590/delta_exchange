@@ -130,9 +130,27 @@ fi
 
 log "Startup checks completed."
 
+
 echo
 echo "Python HTTP status:"
-curl -sS -o /dev/null -w "%{http_code}\n" "$APP_URL"
+
+HTTP_OK=false
+
+for attempt in $(seq 1 5); do
+    if HTTP_CODE=$(curl -fsS -o /dev/null -w "%{http_code}" --max-time 10 "$APP_URL"); then
+        echo "Application HTTP status: $HTTP_CODE"
+        HTTP_OK=true
+        break
+    fi
+
+    log "Final health check attempt $attempt failed. Retrying..."
+    sleep 2
+done
+
+if [[ "$HTTP_OK" != true ]]; then
+    log "ERROR: Final application health check failed after 5 attempts."
+    exit 1
+fi
 
 echo
 tmux ls
