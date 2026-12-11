@@ -127,6 +127,12 @@ async function initMarketMakingModule() {
         const inpMc = document.getElementById('profileMarkCapPct');
         if (chkMc) chkMc.checked = profRes.mark_cap_enabled !== false;
         if (inpMc && profRes.buy_mark_cap_pct) inpMc.value = Math.round(profRes.buy_mark_cap_pct * 100);
+        const chkEg = document.getElementById('profileEdgeGuardEnabled');
+        const inpEp = document.getElementById('profileEdgePausePct');
+        const inpEr = document.getElementById('profileEdgeResumePct');
+        if (chkEg) chkEg.checked = profRes.edge_guard_enabled !== false;
+        if (inpEp && profRes.edge_pause_pct !== undefined) inpEp.value = profRes.edge_pause_pct;
+        if (inpEr && profRes.edge_resume_pct !== undefined) inpEr.value = profRes.edge_resume_pct;
         if (typeof onProfileSizingModeChange === 'function') onProfileSizingModeChange();
 
         if (typeof renderMmTableRows === 'function') {
@@ -2356,6 +2362,12 @@ async function loadProfileSettingsForView() {
       const inpMc = document.getElementById('profileMarkCapPct');
       if (chkMc) chkMc.checked = res.mark_cap_enabled !== false;
       if (inpMc && res.buy_mark_cap_pct) inpMc.value = Math.round(res.buy_mark_cap_pct * 100);
+      const chkEg = document.getElementById('profileEdgeGuardEnabled');
+      const inpEp = document.getElementById('profileEdgePausePct');
+      const inpEr = document.getElementById('profileEdgeResumePct');
+      if (chkEg) chkEg.checked = res.edge_guard_enabled !== false;
+      if (inpEp && res.edge_pause_pct !== undefined) inpEp.value = res.edge_pause_pct;
+      if (inpEr && res.edge_resume_pct !== undefined) inpEr.value = res.edge_resume_pct;
       onProfileSizingModeChange();
 
       const cfg = res.telegram || {};
@@ -2430,6 +2442,9 @@ async function saveProfileSettingsFromModal() {
   const markCapEnabled = document.getElementById('profileMarkCapEnabled')?.checked !== false;
   const markCapPctInput = Math.min(150, Math.max(10, parseFloat(document.getElementById('profileMarkCapPct')?.value || '90') || 90));
   const buyMarkCapPct = Number((markCapPctInput / 100).toFixed(2));
+  const edgeGuardEnabled = document.getElementById('profileEdgeGuardEnabled')?.checked !== false;
+  const edgePausePct = Math.max(0, parseFloat(document.getElementById('profileEdgePausePct')?.value ?? '20') || 0);
+  const edgeResumePct = Math.max(edgePausePct, parseFloat(document.getElementById('profileEdgeResumePct')?.value ?? '50') || edgePausePct);
 
   const token = document.getElementById('tgModalBotToken')?.value.trim();
   const chatId = document.getElementById('tgModalChatId')?.value.trim();
@@ -2447,6 +2462,9 @@ async function saveProfileSettingsFromModal() {
       fixed_amount_inr: fixedAmtInr,
       mark_cap_enabled: markCapEnabled,
       buy_mark_cap_pct: buyMarkCapPct,
+      edge_guard_enabled: edgeGuardEnabled,
+      edge_pause_pct: edgePausePct,
+      edge_resume_pct: edgeResumePct,
       bot_token: token,
       chat_id: chatId,
       notify_secs: sec,

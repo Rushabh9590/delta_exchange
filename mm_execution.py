@@ -308,6 +308,8 @@ class MMTradeCycle:
         self.current_mark_price = None
         self._spot_samples = deque(maxlen=60)
         self._spot_guard_until = 0.0
+        self._buy_paused_low_edge = False
+        self._last_edge_guard_action_ts = 0.0
         self.realized_pnl = 0.0
         self.unrealized_pnl = 0.0
         self.trade_fills = []
@@ -453,8 +455,8 @@ class MMTradeCycle:
                     self.buy_fill_event.set()
 
             if state == "cancelled":
-                if getattr(self, "_is_replacing_order", False):
-                    self.log(f"[WS-STREAM] BUY order {raw_id} cancelled during limit price adjustment/re-placement. Continuing active MM cycle.")
+                if getattr(self, "_is_replacing_order", False) or getattr(self, "_buy_paused_low_edge", False):
+                    self.log(f"[WS-STREAM] BUY order {raw_id} cancelled during price adjustment/edge pause. Continuing active MM cycle.")
                     return
 
                 # Check if position still exists on Delta Exchange
@@ -1297,6 +1299,7 @@ class MMTradeCycle:
         if self.stop_requested or self.state in ("CANCELLED", "ERROR", "COMPLETED_PROFIT", "COMPLETED_COST"):
             return {"success": False, "error": f"Trade is already finished or stopped ({self.state})"}
 
+        self._buy_paused_low_edge = False
         self.log("[STOP BUYING] User requested Stop Buying. Cancelling active BUY order...")
         cancelled_buy_id = None
 
@@ -2312,6 +2315,8 @@ class MMTradeCycle:
 
                     if self.two_way_peg_enabled and self.buy_unfilled_qty > 0 and self.state != "CANCELLED":
                         self._peg_buy_order(now)
+                elif getattr(self, "_buy_paused_low_edge", False) and not self.stop_requested and self.state != "CANCELLED":
+                    self._maybe_resume_buy_from_edge_guard(now)
 
                 # ----------------------------------------------------
                 # PART 2: Immediate Profit Booking on Filled Inventory
@@ -2355,7 +2360,7 @@ class MMTradeCycle:
                 #    and the buy order is no longer open / active (buy_order_id is None or buy_unfilled_qty == 0)
                 # 3. OR open inventory is 0 and no buy or sell orders exist
                 open_inv = max(0, self.buy_filled_qty - self.sell_filled_qty)
-                is_buy_done = (self.buy_order_id is None or self.buy_unfilled_qty == 0 or self.buy_filled_qty >= self.total_size)
+                is_buy_done = (not getattr(self, "_buy_paused_low_edge", False)) and (self.buy_order_id is None or self.buy_unfilled_qty == 0 or self.buy_filled_qty >= self.total_size)
                 is_inventory_flat = (self.buy_filled_qty > 0 and open_inv == 0)
 
                 if (self.sell_filled_qty >= self.total_size) or (is_inventory_flat and is_buy_done):
@@ -2495,7 +2500,7 @@ class MMTradeCycle:
                     self.size = self.buy_filled_qty
 
             if state == "cancelled":
-                if getattr(self, "_is_replacing_order", False):
+                if getattr(self, "_is_replacing_order", False) or getattr(self, "_buy_paused_low_edge", False):
                     return
                 actual_pos = 0
                 try:
@@ -2924,6 +2929,136 @@ class MMTradeCycle:
         spot_guard_active = now < self._spot_guard_until
         return mark_buy_cap, spot_guard_active, trigger_msg
 
+    def _get_edge_guard_config(self) -> tuple[bool, float, float]:
+        enabled = str(os.getenv("MM_EDGE_GUARD_ENABLED", "true")).strip("'\" \t\r\n").lower() in ("true", "1", "yes", "on")
+        try:
+            pause_pct = max(0.0, float(os.getenv("MM_EDGE_PAUSE_PCT", "20.0") or 20.0))
+        except (TypeError, ValueError):
+            pause_pct = 20.0
+        try:
+            resume_pct = max(pause_pct, float(os.getenv("MM_EDGE_RESUME_PCT", "50.0") or 50.0))
+        except (TypeError, ValueError):
+            resume_pct = max(pause_pct, 50.0)
+        return enabled, pause_pct, resume_pct
+
+    def _compute_live_edge_pct(self, comp_bid: float | None, comp_ask: float | None) -> float | None:
+        if not comp_bid or not comp_ask or comp_bid <= 0 or comp_ask <= comp_bid:
+            return None
+        mid = (comp_bid + comp_ask) / 2.0
+        if mid <= 0:
+            return None
+        c2c_ticks = max(0, int(getattr(self, "cost_to_cost_ticks", 2) or 0))
+        net_edge = (comp_ask - comp_bid) - (c2c_ticks * self.tick_size)
+        return (net_edge / mid) * 100.0
+
+    def _pause_buy_for_low_edge(self, now: float, edge_pct: float, pause_pct: float, comp_bid: float, comp_ask: float):
+        """Cancels open BUY order and pauses BUY quoting until live Edge % recovers to resume_pct."""
+        self._buy_paused_low_edge = True
+        self._last_edge_guard_action_ts = now
+        self.buy_peg_status = "PAUSED_LOW_EDGE"
+        self.log(
+            f"[EDGE GUARD PAUSE] Live Edge dropped to {edge_pct:.1f}% (< {pause_pct:.1f}% Pause threshold | "
+            f"Bid={comp_bid}, Ask={comp_ask}). Cancelling BUY order and waiting for Edge >= resume threshold..."
+        )
+        old_buy_id = self.buy_order_id
+        if old_buy_id:
+            try:
+                self.client.cancel_order(product_id=self.product_id, order_id=int(old_buy_id))
+            except Exception as e:
+                self.log(f"[EDGE GUARD PAUSE] Notice cancelling BUY order {old_buy_id}: {e}")
+            if self.private_ws:
+                try:
+                    self.private_ws.remove_order_listener(old_buy_id, self._on_buy_order_update)
+                except Exception:
+                    pass
+            self.buy_order_id = None
+        self.status_message = f"BUY paused (Edge {edge_pct:.1f}% < {pause_pct:.0f}%). Waiting to resume."
+        self._persist_state()
+
+    def _maybe_resume_buy_from_edge_guard(self, now: float):
+        """Checks live quotes while BUY is paused for low edge and re-places BUY once Edge >= resume_pct."""
+        if not getattr(self, "_buy_paused_low_edge", False) or self.stop_requested:
+            return
+        if (now - getattr(self, "_last_edge_guard_action_ts", 0.0)) < 2.0:
+            return
+
+        self.fetch_live_quote()
+        comp_bid = self.get_external_best_bid()
+        comp_ask = self.get_external_best_ask()
+        self.competitor_bid = comp_bid
+        self.competitor_ask = comp_ask
+
+        enabled, _, resume_pct = self._get_edge_guard_config()
+        live_edge = self._compute_live_edge_pct(comp_bid, comp_ask)
+
+        if enabled:
+            if live_edge is None or live_edge < resume_pct:
+                return
+
+        if not comp_bid or comp_bid <= 0:
+            return
+
+        mark_buy_cap, spot_guard_active, _ = self._evaluate_buy_guards(now)
+        if spot_guard_active:
+            return
+
+        if comp_ask and (comp_bid + self.tick_size) < comp_ask:
+            ideal_buy = align_price(comp_bid + self.tick_size, self.tick_size)
+        else:
+            ideal_buy = align_price(comp_bid, self.tick_size)
+
+        if mark_buy_cap is not None and ideal_buy > mark_buy_cap:
+            ideal_buy = mark_buy_cap
+        is_manual_buy = getattr(self, "manual_buy_override", False) and getattr(self, "manual_buy_price", None) is not None
+        if is_manual_buy and self.manual_buy_price and ideal_buy > float(self.manual_buy_price):
+            ideal_buy = float(self.manual_buy_price)
+        if self.max_entry_price and ideal_buy > self.max_entry_price:
+            ideal_buy = self.max_entry_price
+
+        if ideal_buy <= 0:
+            return
+
+        if getattr(self, "sizing_mode", "fixed_lot") == "fixed_amount":
+            new_total = self.compute_fixed_amount_total_buy_lots(ideal_buy)
+            if new_total > self.buy_filled_qty:
+                self.total_size = new_total
+                self.buy_placed_qty = new_total
+                self.buy_unfilled_qty = max(1, new_total - self.buy_filled_qty)
+                if self.buy_filled_qty == 0:
+                    self.size = new_total
+
+        place_qty = max(1, int(self.buy_unfilled_qty or (self.total_size - self.buy_filled_qty) or 1))
+        try:
+            order = self.client.place_order(
+                product_id=int(self.product_id),
+                size=place_qty,
+                side="buy",
+                limit_price=str(ideal_buy),
+                order_type=OrderType.LIMIT,
+                post_only="true"
+            )
+            if order and order.get("id"):
+                self.buy_order_id = order["id"]
+                self.buy_limit_price = ideal_buy
+                self._buy_paused_low_edge = False
+                self._last_edge_guard_action_ts = now
+                self.buy_peg_status = f"RESUMED_AT_{ideal_buy}"
+                self.state = "DUAL_ACTIVE" if self.sell_order_id else "BUY_OPEN"
+                if self.private_ws:
+                    try:
+                        self.private_ws.add_order_listener(self.buy_order_id, self._on_buy_order_update)
+                    except Exception:
+                        pass
+                edge_str = f"{live_edge:.1f}%" if live_edge is not None else "N/A"
+                self.log(
+                    f"[EDGE GUARD RESUME] Edge recovered to {edge_str} (>= {resume_pct:.1f}%). "
+                    f"Placed fresh BUY {place_qty} lots @ ${ideal_buy} (Order #{self.buy_order_id})."
+                )
+                self._persist_state()
+        except Exception as e:
+            self._last_edge_guard_action_ts = now
+            self.log(f"[EDGE GUARD RESUME] Notice placing resumed BUY @ {ideal_buy}: {e}")
+
     def _peg_buy_order(self, now: float):
         """Dynamically floats BUY order with market bids while preventing adverse selection via Minimum Spread Guard."""
         if not self.buy_order_id or self.buy_unfilled_qty <= 0:
@@ -2934,14 +3069,20 @@ class MMTradeCycle:
         self.competitor_bid = comp_bid
         self.competitor_ask = comp_ask
 
+        is_manual_buy = getattr(self, "manual_buy_override", False) and getattr(self, "manual_buy_price", None) is not None
+        edge_guard_en, edge_pause_pct, _ = self._get_edge_guard_config()
+        if edge_guard_en and not is_manual_buy and comp_bid and comp_ask and comp_ask > comp_bid:
+            live_edge_pct = self._compute_live_edge_pct(comp_bid, comp_ask)
+            if live_edge_pct is not None and live_edge_pct < edge_pause_pct and (now - getattr(self, "_last_edge_guard_action_ts", 0.0)) >= 2.0:
+                self._pause_buy_for_low_edge(now, live_edge_pct, edge_pause_pct, comp_bid, comp_ask)
+                return
+
         mark_buy_cap, spot_guard_active, spot_trigger_msg = self._evaluate_buy_guards(now)
         if spot_trigger_msg:
             self.buy_peg_status = "GUARD_SPOT_MOVE"
             self.log(spot_trigger_msg)
 
-        # If user manually set buy price, treat it as an upper ceiling (never chase above manual_buy_price),
-        # while still allowing Two-Way Bid Peg to retreat DOWN if competitor bids drop below it.
-        is_manual_buy = getattr(self, "manual_buy_override", False) and getattr(self, "manual_buy_price", None) is not None
+        # Manual price ceiling check above (is_manual_buy already computed)
         manual_buy_cap = float(self.manual_buy_price) if is_manual_buy else None
 
         # Live 60% Spread Retention Calculation:

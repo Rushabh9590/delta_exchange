@@ -1231,6 +1231,34 @@
               When enabled, BUY pegging will not chase above <code>Mark Price × Cap%</code> (e.g. 90%). Uncheck to disable Mark-Price Cap completely.
             </div>
           </div>
+
+          <!-- Edge % BUY Pause/Resume Guard -->
+          <div
+            style="background: rgba(56, 189, 248, 0.06); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 10px; padding: 14px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;">
+              <label for="profileEdgeGuardEnabled"
+                style="font-size: 0.82rem; color: #38bdf8; font-weight: 700; display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                <input type="checkbox" id="profileEdgeGuardEnabled" checked
+                  style="width: 16px; height: 16px; accent-color: #38bdf8; cursor: pointer;" />
+                <span>📉 Edge % BUY Pause / Resume Guard</span>
+              </label>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+              <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; padding: 10px;">
+                <label style="font-size: 0.72rem; color: #f87171; font-weight: 700; display: block; margin-bottom: 4px;">Pause / Cancel BUY Below Edge (%):</label>
+                <input type="number" min="0" max="500" step="1" id="profileEdgePausePct" value="20"
+                  style="width: 100%; background: #0b0e14; border: 1px solid rgba(239, 68, 68, 0.45); border-radius: 6px; padding: 6px 10px; color: #f87171; font-weight: 700; font-family: monospace; font-size: 1rem;" />
+              </div>
+              <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 8px; padding: 10px;">
+                <label style="font-size: 0.72rem; color: #34d399; font-weight: 700; display: block; margin-bottom: 4px;">Resume / Re-Place BUY At Edge (%):</label>
+                <input type="number" min="0" max="500" step="1" id="profileEdgeResumePct" value="50"
+                  style="width: 100%; background: #0b0e14; border: 1px solid rgba(16, 185, 129, 0.45); border-radius: 6px; padding: 6px 10px; color: #34d399; font-weight: 700; font-family: monospace; font-size: 1rem;" />
+              </div>
+            </div>
+            <div style="font-size: 0.7rem; color: #94a3b8; margin-top: 6px; line-height: 1.4;">
+              Cancels active BUY order if live Edge % drops below Pause %, and automatically re-places BUY at live Best Bid once Edge % recovers to Resume % (held SELL exits stay active).
+            </div>
+          </div>
         </div>
 
         <!-- CARD 2: TELEGRAM ALERTS CONFIGURATION -->
@@ -2020,7 +2048,7 @@
   <script src="/static/js/multileg.js?v=3.4.1"></script>
   <script src="/static/js/option_order_modal.js?v=3.7.0"></script>
   <script src="/static/js/optionchain.js?v=3.7.0"></script>
-  <script src="/static/js/mm_strikes.js?v=4.6.1"></script>
+  <script src="/static/js/mm_strikes.js?v=4.6.2"></script>
   <script src="/static/js/app.js?v=4.5.1"></script>
 </body>
 

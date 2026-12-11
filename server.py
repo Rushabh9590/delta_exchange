@@ -1383,6 +1383,21 @@ def _read_profile_sizing_from_env() -> dict:
     except (ValueError, TypeError):
         buy_mark_cap_pct = 0.90
 
+    raw_eg_en = str(os.getenv("MM_EDGE_GUARD_ENABLED", "true")).strip("'\" \t\r\n").lower()
+    edge_guard_enabled = raw_eg_en in ("true", "1", "yes", "on")
+
+    try:
+        raw_eg_pause = str(os.getenv("MM_EDGE_PAUSE_PCT", "20.0")).strip("'\" \t\r\n")
+        edge_pause_pct = max(0.0, float(raw_eg_pause))
+    except (ValueError, TypeError):
+        edge_pause_pct = 20.0
+
+    try:
+        raw_eg_resume = str(os.getenv("MM_EDGE_RESUME_PCT", "50.0")).strip("'\" \t\r\n")
+        edge_resume_pct = max(edge_pause_pct, float(raw_eg_resume))
+    except (ValueError, TypeError):
+        edge_resume_pct = max(edge_pause_pct, 50.0)
+
     return {
         "lot_size_btc": lot_btc,
         "lot_size_eth": lot_eth,
@@ -1392,6 +1407,9 @@ def _read_profile_sizing_from_env() -> dict:
         "usd_to_inr_rate": _CACHED_USD_INR_RATE,
         "mark_cap_enabled": mark_cap_enabled,
         "buy_mark_cap_pct": buy_mark_cap_pct,
+        "edge_guard_enabled": edge_guard_enabled,
+        "edge_pause_pct": edge_pause_pct,
+        "edge_resume_pct": edge_resume_pct,
     }
 
 
@@ -1436,6 +1454,9 @@ def update_profile_settings():
         fixed_amount_inr = data.get("fixed_amount_inr")
         mark_cap_enabled = data.get("mark_cap_enabled")
         buy_mark_cap_pct = data.get("buy_mark_cap_pct")
+        edge_guard_enabled = data.get("edge_guard_enabled")
+        edge_pause_pct = data.get("edge_pause_pct")
+        edge_resume_pct = data.get("edge_resume_pct")
         
         if lot_btc is not None:
             try:
@@ -1506,6 +1527,37 @@ def update_profile_settings():
                 except TypeError:
                     set_key(env_file, "MM_BUY_MARK_CAP_PCT", str(val_mc))
                 os.environ["MM_BUY_MARK_CAP_PCT"] = str(val_mc)
+            except (ValueError, TypeError):
+                pass
+
+        if edge_guard_enabled is not None:
+            eg_str = "true" if str(edge_guard_enabled).strip().lower() in ("true", "1", "yes", "on") else "false"
+            try:
+                set_key(env_file, "MM_EDGE_GUARD_ENABLED", eg_str, quote_mode="never")
+            except TypeError:
+                set_key(env_file, "MM_EDGE_GUARD_ENABLED", eg_str)
+            os.environ["MM_EDGE_GUARD_ENABLED"] = eg_str
+
+        if edge_pause_pct is not None:
+            try:
+                val_ep = round(max(0.0, float(str(edge_pause_pct).strip("'\" \t\r\n"))), 2)
+                try:
+                    set_key(env_file, "MM_EDGE_PAUSE_PCT", str(val_ep), quote_mode="never")
+                except TypeError:
+                    set_key(env_file, "MM_EDGE_PAUSE_PCT", str(val_ep))
+                os.environ["MM_EDGE_PAUSE_PCT"] = str(val_ep)
+            except (ValueError, TypeError):
+                pass
+
+        if edge_resume_pct is not None:
+            try:
+                cur_ep = float(os.getenv("MM_EDGE_PAUSE_PCT", "20.0") or 20.0)
+                val_er = round(max(cur_ep, float(str(edge_resume_pct).strip("'\" \t\r\n"))), 2)
+                try:
+                    set_key(env_file, "MM_EDGE_RESUME_PCT", str(val_er), quote_mode="never")
+                except TypeError:
+                    set_key(env_file, "MM_EDGE_RESUME_PCT", str(val_er))
+                os.environ["MM_EDGE_RESUME_PCT"] = str(val_er)
             except (ValueError, TypeError):
                 pass
 
