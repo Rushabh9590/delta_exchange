@@ -208,7 +208,40 @@ function renderPositionsTable() {
     `;
   });
 
+  // Preserve any active inline input values & focus across background dashboard refreshes
+  const savedInlineValues = {};
+  const activeElId = document.activeElement ? document.activeElement.id : null;
+  const activeSelStart = (document.activeElement && typeof document.activeElement.selectionStart === 'number') ? document.activeElement.selectionStart : null;
+  const activeSelEnd = (document.activeElement && typeof document.activeElement.selectionEnd === 'number') ? document.activeElement.selectionEnd : null;
+  Object.keys(inlineEditingOrders).forEach(oid => {
+    const pEl = document.getElementById(`inlinePrice_${oid}`);
+    const qEl = document.getElementById(`inlineQty_${oid}`);
+    if (pEl || qEl) {
+      savedInlineValues[oid] = {
+        price: pEl ? pEl.value : undefined,
+        qty: qEl ? qEl.value : undefined
+      };
+    }
+  });
+
   tbody.innerHTML = html;
+
+  Object.keys(savedInlineValues).forEach(oid => {
+    const sv = savedInlineValues[oid];
+    const pEl = document.getElementById(`inlinePrice_${oid}`);
+    const qEl = document.getElementById(`inlineQty_${oid}`);
+    if (pEl && sv.price !== undefined) pEl.value = sv.price;
+    if (qEl && sv.qty !== undefined) qEl.value = sv.qty;
+  });
+  if (activeElId && (activeElId.startsWith('inlinePrice_') || activeElId.startsWith('inlineQty_'))) {
+    const focusEl = document.getElementById(activeElId);
+    if (focusEl) {
+      focusEl.focus();
+      if (activeSelStart !== null && activeSelEnd !== null && typeof focusEl.setSelectionRange === 'function') {
+        try { focusEl.setSelectionRange(activeSelStart, activeSelEnd); } catch (_) {}
+      }
+    }
+  }
 
   if (tfoot) {
     if (filtered.length > 0) {
@@ -575,7 +608,40 @@ function renderOpenOrdersTable() {
     `;
   });
 
+  // Preserve any active inline input values & focus across background dashboard refreshes
+  const savedInlineValues = {};
+  const activeElId = document.activeElement ? document.activeElement.id : null;
+  const activeSelStart = (document.activeElement && typeof document.activeElement.selectionStart === 'number') ? document.activeElement.selectionStart : null;
+  const activeSelEnd = (document.activeElement && typeof document.activeElement.selectionEnd === 'number') ? document.activeElement.selectionEnd : null;
+  Object.keys(inlineEditingOrders).forEach(oid => {
+    const pEl = document.getElementById(`inlinePrice_${oid}`);
+    const qEl = document.getElementById(`inlineQty_${oid}`);
+    if (pEl || qEl) {
+      savedInlineValues[oid] = {
+        price: pEl ? pEl.value : undefined,
+        qty: qEl ? qEl.value : undefined
+      };
+    }
+  });
+
   tbody.innerHTML = html;
+
+  Object.keys(savedInlineValues).forEach(oid => {
+    const sv = savedInlineValues[oid];
+    const pEl = document.getElementById(`inlinePrice_${oid}`);
+    const qEl = document.getElementById(`inlineQty_${oid}`);
+    if (pEl && sv.price !== undefined) pEl.value = sv.price;
+    if (qEl && sv.qty !== undefined) qEl.value = sv.qty;
+  });
+  if (activeElId && (activeElId.startsWith('inlinePrice_') || activeElId.startsWith('inlineQty_'))) {
+    const focusEl = document.getElementById(activeElId);
+    if (focusEl) {
+      focusEl.focus();
+      if (activeSelStart !== null && activeSelEnd !== null && typeof focusEl.setSelectionRange === 'function') {
+        try { focusEl.setSelectionRange(activeSelStart, activeSelEnd); } catch (_) {}
+      }
+    }
+  }
 }
 
 /**

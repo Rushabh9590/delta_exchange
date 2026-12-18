@@ -2706,12 +2706,18 @@ def edit_live_order():
 
         client = get_client(account=acct)
 
-        # Auto-resolve product_id if not supplied by frontend
-        if not product_id:
+        # Auto-resolve product_id or missing limit_price/size from live order
+        ord_info = None
+        if not product_id or limit_price is None or size is None:
             try:
                 ord_info = client.get_order_by_id(int(order_id))
                 if isinstance(ord_info, dict):
-                    product_id = ord_info.get("product_id")
+                    if not product_id:
+                        product_id = ord_info.get("product_id")
+                    if limit_price is None and ord_info.get("limit_price") is not None:
+                        limit_price = ord_info.get("limit_price")
+                    if size is None and ord_info.get("size") is not None:
+                        size = int(float(ord_info.get("size")))
             except Exception:
                 pass
 
