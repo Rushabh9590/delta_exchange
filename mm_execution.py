@@ -300,6 +300,7 @@ class MMTradeCycle:
         self.manual_buy_price = None
         self.manual_sell_override = False
         self.manual_sell_price = None
+        self.auto_buy_peg_enabled = True
 
         # Live tracking
         self.current_bid = None
@@ -747,6 +748,7 @@ class MMTradeCycle:
             "initial_spread": getattr(self, "initial_spread", 0.0),
             "auto_reprice_buy": self.auto_reprice_buy,
             "two_way_peg_enabled": self.two_way_peg_enabled,
+            "auto_buy_peg_enabled": getattr(self, "auto_buy_peg_enabled", True),
             "manual_buy_override": getattr(self, "manual_buy_override", False),
             "manual_buy_price": getattr(self, "manual_buy_price", None),
             "manual_sell_override": getattr(self, "manual_sell_override", False),
@@ -801,6 +803,7 @@ class MMTradeCycle:
         cycle.sell_fill_time = data.get("sell_fill_time")
         cycle.cost_to_cost_price = float(data["cost_to_cost_price"]) if data.get("cost_to_cost_price") is not None else None
         cycle.manual_buy_override = bool(data.get("manual_buy_override", False))
+        cycle.auto_buy_peg_enabled = bool(data.get("auto_buy_peg_enabled", True))
         cycle.manual_buy_price = float(data["manual_buy_price"]) if data.get("manual_buy_price") is not None else None
         cycle.manual_sell_override = bool(data.get("manual_sell_override", False))
         cycle.manual_sell_price = float(data["manual_sell_price"]) if data.get("manual_sell_price") is not None else None
@@ -3059,9 +3062,21 @@ class MMTradeCycle:
             self._last_edge_guard_action_ts = now
             self.log(f"[EDGE GUARD RESUME] Notice placing resumed BUY @ {ideal_buy}: {e}")
 
+    def set_auto_buy_peg(self, enabled: bool) -> dict:
+        """Toggles per-cycle automatic BUY pegging (when disabled, BUY price stays steady while SELL peg runs normally)."""
+        self.auto_buy_peg_enabled = bool(enabled)
+        if self.auto_buy_peg_enabled:
+            self.log("[BUY PEG] Auto Buy Peg ENABLED — BUY limit will track live market bids.")
+        else:
+            self.log(f"[BUY PEG] Auto Buy Peg DISABLED — BUY order will stay steady @ {self.buy_limit_price} (SELL peg runs as usual).")
+        self._persist_state()
+        return {"success": True, "trade_id": self.trade_id, "auto_buy_peg_enabled": self.auto_buy_peg_enabled}
+
     def _peg_buy_order(self, now: float):
         """Dynamically floats BUY order with market bids while preventing adverse selection via Minimum Spread Guard."""
         if not self.buy_order_id or self.buy_unfilled_qty <= 0:
+            return
+        if not getattr(self, "auto_buy_peg_enabled", True):
             return
         self.fetch_live_quote()
         comp_bid = self.get_external_best_bid()
@@ -4003,6 +4018,14 @@ class DeltaMMEngine:
         if not cycle:
             return {"success": False, "error": f"Trade {trade_id} not found."}
         res = cycle.resume_auto_peg(side=side)
+        save_all_trades_state(self.active_cycles, self.history_cycles)
+        return res
+
+    def set_auto_buy_peg(self, trade_id: str, enabled: bool) -> dict:
+        cycle = self.get_cycle(trade_id)
+        if not cycle:
+            return {"success": False, "error": f"Trade {trade_id} not found."}
+        res = cycle.set_auto_buy_peg(enabled)
         save_all_trades_state(self.active_cycles, self.history_cycles)
         return res
 

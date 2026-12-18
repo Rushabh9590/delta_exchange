@@ -1842,6 +1842,23 @@ def stop_buying_market_making_trade():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+@app.route("/api/mm/trade/auto-buy-peg", methods=["POST"])
+def toggle_auto_buy_peg_trade():
+    """
+    Enables or disables automatic BUY pegging for a specific active MM trade cycle.
+    """
+    try:
+        data = request.get_json() or {}
+        trade_id = data.get("trade_id")
+        if not trade_id:
+            return jsonify({"success": False, "error": "'trade_id' is required."}), 400
+        enabled = bool(data.get("enabled", True))
+        res = mm_engine.set_auto_buy_peg(trade_id, enabled)
+        return jsonify(res)
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @app.route("/api/mm/trade/add-lots", methods=["POST"])
 def add_lots_market_making_trade():
     """

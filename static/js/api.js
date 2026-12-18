@@ -436,6 +436,18 @@ const ApiService = {
   },
 
   /**
+   * Toggles per-cycle automatic BUY pegging (checked = auto increase/decrease, unchecked = hold steady)
+   */
+  async setAutoBuyPeg(tradeId, enabled) {
+    const res = await fetch('/api/mm/trade/auto-buy-peg', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trade_id: tradeId, enabled: !!enabled })
+    });
+    return await res.json();
+  },
+
+  /**
    * Adds extra BUY lots to an active MM trade to average down cost & update SELL exit
    */
   async addMMLots(tradeId, extraLots, limitPrice = null) {

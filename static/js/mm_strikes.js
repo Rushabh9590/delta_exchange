@@ -1760,10 +1760,25 @@ function renderActiveMmTrades(trades) {
           btnAuto.style.display = isManualLocked ? 'inline-flex' : 'none';
         }
         const canStopBuy = (t.buy_unfilled_qty == null || t.buy_unfilled_qty > 0) && t.is_running;
+        const buyPegOn = t.auto_buy_peg_enabled !== false;
+        let lblBuyPeg = actionsEl.querySelector(`#lblBuyPeg_${t.trade_id}`);
         let btnStopBuy = actionsEl.querySelector(`#btnStopBuy_${t.trade_id}`);
         const cancelBtn = actionsEl.querySelector('.mm-btn-cancel');
 
         if (canStopBuy) {
+          if (!lblBuyPeg) {
+            lblBuyPeg = document.createElement('label');
+            lblBuyPeg.id = `lblBuyPeg_${t.trade_id}`;
+            lblBuyPeg.title = 'Tick to auto-adjust BUY price with market bids; untick to hold BUY price steady';
+            lblBuyPeg.style.cssText = 'display:inline-flex; align-items:center; gap:4px; font-size:0.72rem; color:#cbd5e1; background:rgba(15,23,42,0.7); border:1px solid rgba(148,163,184,0.28); padding:3px 7px; border-radius:6px; cursor:pointer; user-select:none;';
+            lblBuyPeg.innerHTML = `<input type="checkbox" id="chkBuyPeg_${t.trade_id}" ${buyPegOn ? 'checked' : ''} style="width:13px; height:13px; accent-color:#10b981; cursor:pointer;" onchange="toggleAutoBuyPeg('${t.trade_id}', this.checked)" /><span>Buy Peg</span>`;
+            const anchor = btnStopBuy || cancelBtn;
+            if (anchor) actionsEl.insertBefore(lblBuyPeg, anchor);
+            else actionsEl.appendChild(lblBuyPeg);
+          } else {
+            const chk = lblBuyPeg.querySelector(`#chkBuyPeg_${t.trade_id}`);
+            if (chk && !chk.disabled) chk.checked = buyPegOn;
+          }
           if (!btnStopBuy && cancelBtn) {
             btnStopBuy = document.createElement('button');
             btnStopBuy.type = 'button';
@@ -1774,8 +1789,9 @@ function renderActiveMmTrades(trades) {
             btnStopBuy.onclick = () => stopBuyingActiveTrade(t.trade_id);
             actionsEl.insertBefore(btnStopBuy, cancelBtn);
           }
-        } else if (btnStopBuy) {
-          btnStopBuy.remove();
+        } else {
+          if (lblBuyPeg) lblBuyPeg.remove();
+          if (btnStopBuy) btnStopBuy.remove();
         }
 
         const staleAuto = actionsEl.querySelector(`#btnAuto_${t.trade_id}`);
@@ -1832,7 +1848,7 @@ function renderActiveMmTrades(trades) {
             <button type="button" class="mm-btn-upload" id="btnUpload_${t.trade_id}" onclick="uploadActiveTradePrice('${t.trade_id}')">Update</button>
             <button type="button" class="mm-btn-add-lots" id="btnAddLots_${t.trade_id}" title="Add extra BUY lots to average down cost & update SELL exit" onclick="openAddLotsModal('${t.trade_id}')">+ Add Lots</button>
             <button type="button" class="mm-btn-autopeg" id="btnAuto_${t.trade_id}" style="display:${isManualLocked ? 'inline-flex' : 'none'};" title="Clear manual price lock and resume Two-Way Auto-Peg" onclick="resumeActiveTradePeg('${t.trade_id}')">Auto</button>
-            ${(t.buy_unfilled_qty == null || t.buy_unfilled_qty > 0) ? `<button type="button" class="mm-btn-stop-buy" id="btnStopBuy_${t.trade_id}" title="Cancel BUY order and stop acquiring lots; continue selling held inventory" onclick="stopBuyingActiveTrade('${t.trade_id}')">Stop Buying</button>` : ''}
+            ${(t.buy_unfilled_qty == null || t.buy_unfilled_qty > 0) ? `<label id="lblBuyPeg_${t.trade_id}" title="Tick to auto-adjust BUY price with market bids; untick to hold BUY price steady" style="display:inline-flex; align-items:center; gap:4px; font-size:0.72rem; color:#cbd5e1; background:rgba(15,23,42,0.7); border:1px solid rgba(148,163,184,0.28); padding:3px 7px; border-radius:6px; cursor:pointer; user-select:none;"><input type="checkbox" id="chkBuyPeg_${t.trade_id}" ${t.auto_buy_peg_enabled !== false ? 'checked' : ''} style="width:13px; height:13px; accent-color:#10b981; cursor:pointer;" onchange="toggleAutoBuyPeg('${t.trade_id}', this.checked)" /><span>Buy Peg</span></label><button type="button" class="mm-btn-stop-buy" id="btnStopBuy_${t.trade_id}" title="Cancel BUY order and stop acquiring lots; continue selling held inventory" onclick="stopBuyingActiveTrade('${t.trade_id}')">Stop Buying</button>` : ''}
             <button type="button" class="mm-btn-cancel" onclick="cancelActiveTrade('${t.trade_id}')">Stop</button>
             <button type="button" class="mm-btn-logs-link" id="btnLogs_${t.trade_id}" title="View real-time execution logs for this trade" onclick="openLiveLogsForTrade('${t.trade_id}')">Logs</button>
           </div>
@@ -1953,6 +1969,29 @@ async function stopBuyingActiveTrade(tradeId) {
   }
 }
 window.stopBuyingActiveTrade = stopBuyingActiveTrade;
+
+async function toggleAutoBuyPeg(tradeId, enabled) {
+  const chk = document.getElementById(`chkBuyPeg_${tradeId}`);
+  if (chk) chk.disabled = true;
+  try {
+    const res = await ApiService.setAutoBuyPeg(tradeId, enabled);
+    if (res && res.success) {
+      if (typeof showToast === 'function') {
+        showToast(enabled ? 'Buy Peg enabled for this cycle' : 'Buy Peg disabled — BUY order held steady (SELL peg runs as usual)', 'info');
+      }
+      if (typeof fetchActiveMmTrades === 'function') fetchActiveMmTrades();
+    } else {
+      if (chk) chk.checked = !enabled;
+      if (typeof showToast === 'function') showToast(`Failed: ${res?.error || 'Unknown error'}`, 'error');
+    }
+  } catch (e) {
+    if (chk) chk.checked = !enabled;
+    if (typeof showToast === 'function') showToast(`Error: ${e.message}`, 'error');
+  } finally {
+    if (chk) chk.disabled = false;
+  }
+}
+window.toggleAutoBuyPeg = toggleAutoBuyPeg;
 
 let mmAddLotsActiveTrade = null;
 
