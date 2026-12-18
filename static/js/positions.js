@@ -437,7 +437,10 @@ async function fetchLiveOrders(silent = false) {
 /**
  * Renders the Open Orders table
  */
-function renderOpenOrdersTable() {
+function renderOpenOrdersTable(force = false) {
+  if (!force && typeof inlineEditingOrders !== 'undefined' && Object.keys(inlineEditingOrders).length > 0) {
+    return;
+  }
   const tbody = document.getElementById('ordersTbody');
   const emptyState = document.getElementById('emptyOrdersState');
   if (!tbody || !emptyState) return;
@@ -651,14 +654,14 @@ function setOrderFilter(filter, el) {
   currentOrderFilter = filter;
   document.querySelectorAll('#panelOpenOrders .filter-tabs .tab-btn').forEach(btn => btn.classList.remove('active'));
   if (el) el.classList.add('active');
-  renderOpenOrdersTable();
+  renderOpenOrdersTable(true);
 }
 
 /**
  * Filter input trigger for orders
  */
 function filterOpenOrders() {
-  renderOpenOrdersTable();
+  renderOpenOrdersTable(true);
 }
 
 /**
@@ -677,7 +680,7 @@ async function cancelSingleOrder(orderId, productId, symbol) {
       }
       // Optimistic removal for instant UI feedback
       currentLiveOrders = currentLiveOrders.filter(o => String(o.id) !== String(orderId));
-      renderOpenOrdersTable();
+      renderOpenOrdersTable(true);
       const badge = document.getElementById('lmOrdersCountBadge');
       if (badge) badge.textContent = currentLiveOrders.length;
       setTimeout(() => fetchLiveOrders(true), 600);
@@ -710,7 +713,7 @@ async function cancelAllOpenOrders() {
         showToast(`⚡ All open orders on [${activeAcct}] cancelled successfully!`, 'success');
       }
       currentLiveOrders = [];
-      renderOpenOrdersTable();
+      renderOpenOrdersTable(true);
       const badge = document.getElementById('lmOrdersCountBadge');
       if (badge) badge.textContent = '0';
       setTimeout(() => fetchLiveOrders(true), 800);
@@ -749,7 +752,7 @@ function startOrderEdit(orderId, field) {
     inlineEditingOrders[orderId] = {};
   }
   inlineEditingOrders[orderId][field] = true;
-  renderOpenOrdersTable();
+  renderOpenOrdersTable(true);
   setTimeout(() => {
     const el = document.getElementById(field === 'qty' ? `inlineQty_${orderId}` : `inlinePrice_${orderId}`);
     if (el) {
@@ -773,7 +776,7 @@ function cancelOrderEdit(orderId, field) {
       }
     }
   }
-  renderOpenOrdersTable();
+  renderOpenOrdersTable(true);
 }
 
 /**
@@ -789,7 +792,7 @@ function toggleOrderRowEdit(orderId) {
     if (!inlineEditingOrders[orderId]) inlineEditingOrders[orderId] = {};
     inlineEditingOrders[orderId].qty = true;
     inlineEditingOrders[orderId].price = true;
-    renderOpenOrdersTable();
+    renderOpenOrdersTable(true);
     setTimeout(() => {
       const el = document.getElementById(`inlinePrice_${orderId}`) || document.getElementById(`inlineQty_${orderId}`);
       if (el) {
@@ -891,7 +894,7 @@ async function saveOrderInlineEdit(orderId, productId, field) {
         }
       }
 
-      renderOpenOrdersTable();
+      renderOpenOrdersTable(true);
       setTimeout(() => fetchLiveOrders(true), 400);
     } else {
       const errMsg = res?.error || 'Failed to edit order.';
