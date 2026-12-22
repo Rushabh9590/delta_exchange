@@ -1777,7 +1777,8 @@ function renderActiveMmTrades(trades) {
             else actionsEl.appendChild(lblBuyPeg);
           } else {
             const chk = lblBuyPeg.querySelector(`#chkBuyPeg_${t.trade_id}`);
-            if (chk && !chk.disabled) chk.checked = buyPegOn;
+            const lockUntil = (window._mmBuyPegPendingUntil && window._mmBuyPegPendingUntil[t.trade_id]) || 0;
+            if (chk && !chk.disabled && Date.now() >= lockUntil) chk.checked = buyPegOn;
           }
           if (!btnStopBuy && cancelBtn) {
             btnStopBuy = document.createElement('button');
@@ -1972,14 +1973,25 @@ window.stopBuyingActiveTrade = stopBuyingActiveTrade;
 
 async function toggleAutoBuyPeg(tradeId, enabled) {
   const chk = document.getElementById(`chkBuyPeg_${tradeId}`);
+  if (!window._mmBuyPegPendingUntil) window._mmBuyPegPendingUntil = {};
+  window._mmBuyPegPendingUntil[tradeId] = Date.now() + 3000;
   if (chk) chk.disabled = true;
+  if (Array.isArray(mmActiveTradesCache)) {
+    const cached = mmActiveTradesCache.find(x => x.trade_id === tradeId);
+    if (cached) cached.auto_buy_peg_enabled = !!enabled;
+  }
   try {
     const res = await ApiService.setAutoBuyPeg(tradeId, enabled);
     if (res && res.success) {
+      if (chk) chk.checked = !!res.auto_buy_peg_enabled;
+      if (Array.isArray(mmActiveTradesCache)) {
+        const cached = mmActiveTradesCache.find(x => x.trade_id === tradeId);
+        if (cached) cached.auto_buy_peg_enabled = !!res.auto_buy_peg_enabled;
+      }
       if (typeof showToast === 'function') {
         showToast(enabled ? 'Buy Peg enabled for this cycle' : 'Buy Peg disabled — BUY order held steady (SELL peg runs as usual)', 'info');
       }
-      if (typeof fetchActiveMmTrades === 'function') fetchActiveMmTrades();
+      if (typeof fetchActiveMmTrades === 'function') await fetchActiveMmTrades();
     } else {
       if (chk) chk.checked = !enabled;
       if (typeof showToast === 'function') showToast(`Failed: ${res?.error || 'Unknown error'}`, 'error');
