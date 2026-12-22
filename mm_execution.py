@@ -691,6 +691,7 @@ class MMTradeCycle:
             "ws_connected": self.private_ws.is_connected if self.private_ws else False,
             "ws_authenticated": self.private_ws.is_authenticated if self.private_ws else False,
             "two_way_peg_enabled": self.two_way_peg_enabled,
+            "auto_buy_peg_enabled": getattr(self, "auto_buy_peg_enabled", True),
             "buy_peg_status": self.buy_peg_status,
             "sell_peg_status": self.sell_peg_status,
             "competitor_bid": self.competitor_bid,
