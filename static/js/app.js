@@ -506,12 +506,12 @@ function updateNavLatencyDisplay(latencyMs) {
   badge.classList.remove('latency-med', 'latency-high');
   if (latencyMs > 100) {
     badge.classList.add('latency-high');
-    badge.title = `WebSocket Market Data Arrival Latency: ${latencyMs}ms (High Latency)\nStream: l1_orderbook (Live Top-of-Book)\nEndpoint: wss://socket.india.delta.exchange`;
+    badge.title = `WebSocket Market Data Arrival Latency: ${latencyMs}ms (High Latency)\nStream: ob_l1 (Live Top-of-Book)\nEndpoint: wss://public-socket.india.delta.exchange`;
   } else if (latencyMs > 40) {
     badge.classList.add('latency-med');
-    badge.title = `WebSocket Market Data Arrival Latency: ${latencyMs}ms (Moderate Latency)\nStream: l1_orderbook (Live Top-of-Book)\nEndpoint: wss://socket.india.delta.exchange`;
+    badge.title = `WebSocket Market Data Arrival Latency: ${latencyMs}ms (Moderate Latency)\nStream: ob_l1 (Live Top-of-Book)\nEndpoint: wss://public-socket.india.delta.exchange`;
   } else {
-    badge.title = `WebSocket Market Data Arrival Latency: ${latencyMs}ms (Ultra-Low Latency)\nStream: l1_orderbook (Live Top-of-Book)\nEndpoint: wss://socket.india.delta.exchange`;
+    badge.title = `WebSocket Market Data Arrival Latency: ${latencyMs}ms (Ultra-Low Latency)\nStream: ob_l1 (Live Top-of-Book)\nEndpoint: wss://public-socket.india.delta.exchange`;
   }
 }
 
@@ -519,7 +519,7 @@ function updateNavLatencyDisplay(latencyMs) {
  * Connects directly to Delta Exchange WebSocket for millisecond-level live price streaming
  */
 function initDeltaWebSocket() {
-  const wsUrl = 'wss://socket.india.delta.exchange';
+  const wsUrl = 'wss://public-socket.india.delta.exchange';
   try {
     deltaWs = new WebSocket(wsUrl);
 
@@ -541,17 +541,18 @@ function initDeltaWebSocket() {
           if (wsMinRawDiff !== null) {
             wsClockOffset = wsMinRawDiff - (wsEstimatedRtt / 2);
           }
-          if (window.wsLastDataLatencyMs === null) {
+          if (!window._hasL1OrderbookTicks) {
             updateNavLatencyDisplay(Math.round(wsEstimatedRtt / 2));
           }
           return;
         }
 
-        // Calculate true WebSocket market data arrival latency from real-time L1 orderbook ticks only
-        // (v2/ticker & mark_price carry throttled/batched timestamps 500-2500ms behind real time)
-        if (data.timestamp && data.action !== 'snapshot' && (msgType === 'l1_orderbook' || msgType === 'ob_l1')) {
+        // Calculate true WebSocket market data arrival latency from real-time ob_l1 ticks
+        const rawTs = data.ts || data.lts || data.timestamp;
+        if (rawTs && data.action !== 'snapshot' && (msgType === 'ob_l1' || msgType === 'l1_orderbook')) {
+          window._hasL1OrderbookTicks = true;
           const nowMs = Date.now();
-          const tsRaw = Number(data.timestamp);
+          const tsRaw = Number(rawTs);
           const tsMs = tsRaw > 1e14 ? (tsRaw / 1000) : (tsRaw > 1e11 ? tsRaw : tsRaw * 1000);
           const rawDiff = nowMs - tsMs;
           if (wsMinRawDiff === null || rawDiff < wsMinRawDiff) {
@@ -563,12 +564,12 @@ function initDeltaWebSocket() {
           scheduleNavLatencyUpdate(dataLatency);
         }
 
-        const sym = (data.symbol || (data.underlying_asset_symbol ? `${data.underlying_asset_symbol}USD` : '')).toUpperCase();
+        const sym = (data.symbol || data.sy || (data.underlying_asset_symbol ? `${data.underlying_asset_symbol}USD` : '')).toUpperCase();
         const currentUnderlying = (document.getElementById('selUnderlying')?.value || 'BTC').toUpperCase();
         const expectedSymbol = `${currentUnderlying}USD`;
 
         if (
-          (msgType === 'v2/ticker' || msgType === 'ticker' || msgType === 'spot_price' || data.close !== undefined || data.mark_price !== undefined) &&
+          (msgType === 'ob_l1' || msgType === 'v2/ticker' || msgType === 'ticker' || msgType === 'spot_price' || data.close !== undefined || data.mark_price !== undefined) &&
           (sym === expectedSymbol || sym === currentUnderlying || (data.underlying_asset_symbol && data.underlying_asset_symbol.toUpperCase() === currentUnderlying))
         ) {
           applyLiveTickUpdate(data);
@@ -614,8 +615,7 @@ function _sendWsSubscribeChunks(symbolsList, includeMarkPrice = true) {
   for (let i = 0; i < symbolsList.length; i += chunkSize) {
     const chunk = symbolsList.slice(i, i + chunkSize);
     const channels = [
-      { name: 'v2/ticker', symbols: chunk },
-      { name: 'l1_orderbook', symbols: chunk }
+      { name: 'ob_l1', symbols: chunk }
     ];
     if (includeMarkPrice) {
       channels.push({ name: 'mark_price', symbols: chunk });
@@ -688,7 +688,7 @@ function applyLiveTickUpdate(data) {
   const quotes = data.quotes || {};
   const spot = Number(data.spot_price || data.underlying_price || 0);
   const mark = Number(data.mark_price || 0);
-  const ltp = Number(data.close || quotes.best_bid || data.ltp || 0);
+  const ltp = Number(data.close || quotes.best_bid || data.bp || data.ltp || 0);
   const newSpotPrice = spot > 0 ? spot : (ltp > 0 ? ltp : mark);
 
   if (newSpotPrice > 0) {

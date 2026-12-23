@@ -49,6 +49,7 @@ from login import load_credentials, URL_INDIA_PROD, URL_GLOBAL_PROD
 
 # Delta WebSocket Endpoints
 WS_URL_INDIA = "wss://socket.india.delta.exchange"
+WS_PUBLIC_URL_INDIA = "wss://public-socket.india.delta.exchange"
 WS_URL_GLOBAL = "wss://socket.delta.exchange"
 WS_URL_TESTNET_INDIA = "wss://socket-ind.testnet.deltaex.org"
 WS_URL_TESTNET_GLOBAL = "wss://testnet-api.delta.exchange"
@@ -71,6 +72,21 @@ def get_ws_url():
     return WS_URL_INDIA
 
 
+def get_public_ws_url():
+    """Returns the public market-data WebSocket endpoint (ob_l1 / mark_price / spot_price)."""
+    creds = load_credentials()
+    base_url = creds.get("base_url", "")
+    if "india" in base_url and "testnet" in base_url:
+        return WS_URL_TESTNET_INDIA
+    elif "india" in base_url:
+        return WS_PUBLIC_URL_INDIA
+    elif "testnet" in base_url:
+        return WS_URL_TESTNET_GLOBAL
+    elif "delta.exchange" in base_url:
+        return WS_URL_GLOBAL
+    return WS_PUBLIC_URL_INDIA
+
+
 class DeltaWebSocketManager:
     """
     Thread-safe WebSocket Manager that streams live market data for Delta Exchange symbols.
@@ -78,7 +94,7 @@ class DeltaWebSocketManager:
     """
     def __init__(self, symbols=None, ws_url=None, verbose=False, on_tick=None, subscribe_l1=True, subscribe_l2=None):
         self.symbols = symbols or ["BTCUSD"]
-        self.ws_url = ws_url or get_ws_url()
+        self.ws_url = ws_url or get_public_ws_url()
         self.verbose = verbose
         self.on_tick = on_tick
         if subscribe_l2 is not None:
@@ -110,11 +126,9 @@ class DeltaWebSocketManager:
             print(f"[WS CONNECTED] Connected to {self.ws_url}")
         spot_symbols = list(set([s.replace("USD", "") for s in self.symbols if "USD" in s]))
         channels = [
-            {"name": "v2/ticker", "symbols": self.symbols},
+            {"name": "ob_l1", "symbols": self.symbols},
             {"name": "mark_price", "symbols": self.symbols}
         ]
-        if self.subscribe_l1:
-            channels.append({"name": "l1_orderbook", "symbols": self.symbols})
         if spot_symbols:
             channels.append({"name": "spot_price", "symbols": spot_symbols})
 
@@ -366,11 +380,9 @@ class DeltaWebSocketManager:
         if to_add and self.is_connected and self.ws_app:
             try:
                 channels = [
-                    {"name": "v2/ticker", "symbols": to_add},
+                    {"name": "ob_l1", "symbols": to_add},
                     {"name": "mark_price", "symbols": to_add}
                 ]
-                if self.subscribe_l1:
-                    channels.append({"name": "l1_orderbook", "symbols": to_add})
                 sub_payload = {
                     "type": "subscribe",
                     "payload": {
