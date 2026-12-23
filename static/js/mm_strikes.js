@@ -285,17 +285,36 @@ async function loadMarketMakingStrikes(underlying = null, expiry = null, isBackg
  */
 function subscribeAllMmOptionSymbols(strikesList) {
   if (!strikesList || strikesList.length === 0) return;
-  const symbolsToSub = [];
+  const maxSubs = 150;
+  const prioritized = [];
+  const seen = new Set();
 
+  // 1. Always subscribe qualified strikes & strikes in active trades
   strikesList.forEach(item => {
-    if (item.symbol) {
-      symbolsToSub.push(item.symbol.toUpperCase());
+    if (!item || !item.symbol) return;
+    const symU = item.symbol.toUpperCase();
+    const inTrade = typeof getActiveTradeOrPositionForSymbol === 'function' && !!getActiveTradeOrPositionForSymbol(symU);
+    if ((item.qualified || inTrade) && !seen.has(symU)) {
+      seen.add(symU);
+      prioritized.push(symU);
     }
   });
 
-  if (symbolsToSub.length > 0 && typeof addSubscribedSymbols === 'function') {
-    addSubscribedSymbols(symbolsToSub, { skipMarkPrice: true });
-    console.log(`[MM WS SUB] Subscribed to ${symbolsToSub.length} option symbols for ${mmCurrentUnderlying} ${mmSelectedExpiry}`);
+  // 2. Fill remaining slots (up to 150) with highest-edge / liquid strikes (bid > 0)
+  if (prioritized.length < maxSubs) {
+    const candidates = strikesList
+      .filter(it => it && it.symbol && !seen.has(it.symbol.toUpperCase()) && Number(it.bid) > 0)
+      .sort((a, b) => (Number(b.net_edge_pct || 0) - Number(a.net_edge_pct || 0)));
+    for (let i = 0; i < candidates.length && prioritized.length < maxSubs; i++) {
+      const symU = candidates[i].symbol.toUpperCase();
+      seen.add(symU);
+      prioritized.push(symU);
+    }
+  }
+
+  if (prioritized.length > 0 && typeof addSubscribedSymbols === 'function') {
+    addSubscribedSymbols(prioritized, { skipMarkPrice: true });
+    console.log(`[MM WS SUB] Subscribed to ${prioritized.length} prioritized option symbols (of ${strikesList.length}) for ${mmCurrentUnderlying} ${mmSelectedExpiry}`);
   }
 }
 

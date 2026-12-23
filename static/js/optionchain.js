@@ -65,8 +65,6 @@ function processOptionChainL1Update(sym, data) {
     book = { lastBid: 0, lastAsk: 0, lastLtp: 0, bidQty: 0, askQty: 0 };
     ocOrderBooks.set(symUpper, book);
   }
-  if (bestBid !== null) book.lastBid = bestBid;
-  if (bestAsk !== null) book.lastAsk = bestAsk;
   if (bidQty !== null) book.bidQty = bidQty;
   if (askQty !== null) book.askQty = askQty;
 

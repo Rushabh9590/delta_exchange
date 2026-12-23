@@ -547,9 +547,13 @@ function initDeltaWebSocket() {
           return;
         }
 
-        // Calculate true WebSocket market data arrival latency from real-time ob_l1 ticks
+        const sym = (data.symbol || data.sy || (data.underlying_asset_symbol ? `${data.underlying_asset_symbol}USD` : '')).toUpperCase();
+        const currentUnderlying = (document.getElementById('selUnderlying')?.value || 'BTC').toUpperCase();
+        const expectedSymbol = `${currentUnderlying}USD`;
+
+        // Calculate true WebSocket market data arrival latency from real-time ob_l1 ticks on primary underlying
         const rawTs = data.ts || data.lts || data.timestamp;
-        if (rawTs && data.action !== 'snapshot' && (msgType === 'ob_l1' || msgType === 'l1_orderbook')) {
+        if (rawTs && data.action !== 'snapshot' && (msgType === 'ob_l1' || msgType === 'l1_orderbook') && (sym === 'BTCUSD' || sym === 'ETHUSD' || sym === expectedSymbol)) {
           window._hasL1OrderbookTicks = true;
           const nowMs = Date.now();
           const tsRaw = Number(rawTs);
@@ -563,10 +567,6 @@ function initDeltaWebSocket() {
           window.wsLastDataLatencyMs = dataLatency;
           scheduleNavLatencyUpdate(dataLatency);
         }
-
-        const sym = (data.symbol || data.sy || (data.underlying_asset_symbol ? `${data.underlying_asset_symbol}USD` : '')).toUpperCase();
-        const currentUnderlying = (document.getElementById('selUnderlying')?.value || 'BTC').toUpperCase();
-        const expectedSymbol = `${currentUnderlying}USD`;
 
         if (
           (msgType === 'ob_l1' || msgType === 'v2/ticker' || msgType === 'ticker' || msgType === 'spot_price' || data.close !== undefined || data.mark_price !== undefined) &&
