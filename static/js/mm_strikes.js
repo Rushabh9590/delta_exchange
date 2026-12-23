@@ -2729,12 +2729,6 @@ window.closeLiveLogsModal = closeLiveLogsModal;
 function connectLogsSSE() {
   closeLogsSSE();
 
-  const chk = document.getElementById('chkAutoRefreshLogs');
-  if (chk && !chk.checked) {
-    updateSseStatusBadge('offline');
-    return;
-  }
-
   if (!window.EventSource) {
     console.warn('EventSource not supported in this browser; falling back to 2s polling.');
     if (!logsAutoRefreshTimer) {
@@ -2921,13 +2915,7 @@ function appendLiveLogLine(item) {
 }
 
 function toggleLogsAutoRefresh() {
-  const chk = document.getElementById('chkAutoRefreshLogs');
-  if (chk && chk.checked) {
-    connectLogsSSE();
-  } else {
-    closeLogsSSE();
-    updateSseStatusBadge('offline');
-  }
+  connectLogsSSE();
 }
 window.toggleLogsAutoRefresh = toggleLogsAutoRefresh;
 
