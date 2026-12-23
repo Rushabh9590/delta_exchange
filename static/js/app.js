@@ -450,6 +450,8 @@ function renderDashboardValues() {
 
 // Direct WebSocket Live Stream Instance
 let deltaWs = null;
+let deltaWsBtc = null;
+let deltaWsEth = null;
 let subscribedSymbols = ['BTCUSD', 'ETHUSD', 'SOLUSD', 'XRPUSD'];
 let wsPingSentTime = 0;
 let wsPingTimer = null;
@@ -516,114 +518,142 @@ function updateNavLatencyDisplay(latencyMs) {
 }
 
 /**
- * Connects directly to Delta Exchange WebSocket for millisecond-level live price streaming
+ * Connects 2 dedicated Delta Exchange WebSockets (1 for BTC, 1 for ETH) for parallel low-latency streaming
  */
-function initDeltaWebSocket() {
+function _handleDeltaWsMessage(evt) {
+  try {
+    const data = JSON.parse(evt.data);
+    const msgType = data.type || data.channel || data.name || '';
+
+    // Delta WebSocket Heartbeat Ping/Pong response
+    if (msgType === 'pong' && wsPingSentTime > 0) {
+      const rtt = Math.round(performance.now() - wsPingSentTime);
+      wsEstimatedRtt = Math.max(2, rtt);
+      if (wsMinRawDiff !== null) {
+        wsClockOffset = wsMinRawDiff - (wsEstimatedRtt / 2);
+      }
+      if (!window._hasL1OrderbookTicks) {
+        updateNavLatencyDisplay(Math.round(wsEstimatedRtt / 2));
+      }
+      return;
+    }
+
+    const sym = (data.symbol || data.sy || (data.underlying_asset_symbol ? `${data.underlying_asset_symbol}USD` : '')).toUpperCase();
+    const currentUnderlying = (document.getElementById('selUnderlying')?.value || 'BTC').toUpperCase();
+    const expectedSymbol = `${currentUnderlying}USD`;
+
+    // Calculate true WebSocket market data arrival latency from real-time ob_l1 ticks on primary underlying
+    const rawTs = data.ts || data.lts || data.timestamp;
+    if (rawTs && data.action !== 'snapshot' && (msgType === 'ob_l1' || msgType === 'l1_orderbook') && (sym === 'BTCUSD' || sym === 'ETHUSD' || sym === expectedSymbol)) {
+      window._hasL1OrderbookTicks = true;
+      const nowMs = Date.now();
+      const tsRaw = Number(rawTs);
+      const tsMs = tsRaw > 1e14 ? (tsRaw / 1000) : (tsRaw > 1e11 ? tsRaw : tsRaw * 1000);
+      const rawDiff = nowMs - tsMs;
+      if (wsMinRawDiff === null || rawDiff < wsMinRawDiff) {
+        wsMinRawDiff = rawDiff;
+        wsClockOffset = wsMinRawDiff - (wsEstimatedRtt / 2);
+      }
+      const dataLatency = Math.max(1, Math.round(rawDiff - (wsClockOffset !== null ? wsClockOffset : 0)));
+      window.wsLastDataLatencyMs = dataLatency;
+      scheduleNavLatencyUpdate(dataLatency);
+    }
+
+    if (
+      (msgType === 'ob_l1' || msgType === 'v2/ticker' || msgType === 'ticker' || msgType === 'spot_price' || data.close !== undefined || data.mark_price !== undefined) &&
+      (sym === expectedSymbol || sym === currentUnderlying || (data.underlying_asset_symbol && data.underlying_asset_symbol.toUpperCase() === currentUnderlying))
+    ) {
+      applyLiveTickUpdate(data);
+    }
+
+    // Live streaming for active strategy leg quotes
+    if (typeof handleLegTickUpdate === 'function') {
+      handleLegTickUpdate(data);
+    }
+
+    // Live streaming for active Option Chain quotes
+    if (typeof handleOptionChainTickUpdate === 'function') {
+      handleOptionChainTickUpdate(data);
+    }
+
+    // Live tick-by-tick streaming for Market Making Strike Selection
+    if (typeof handleMmStrikesTickUpdate === 'function') {
+      handleMmStrikesTickUpdate(data);
+    }
+  } catch (err) { }
+}
+
+function _connectSplitWs(assetKey) {
   const wsUrl = 'wss://public-socket.india.delta.exchange';
   try {
-    deltaWs = new WebSocket(wsUrl);
+    const sock = new WebSocket(wsUrl);
+    if (assetKey === 'BTC') {
+      deltaWsBtc = sock;
+      deltaWs = sock;
+    } else {
+      deltaWsEth = sock;
+    }
 
-    deltaWs.onopen = () => {
-      console.log('[Delta WS] Connected to live tick WebSocket stream.');
-      subscribeActiveSymbols();
-      startWsLatencyPing();
+    sock.onopen = () => {
+      console.log(`[Delta WS ${assetKey}] Connected to live tick WebSocket stream.`);
+      subscribeActiveSymbols(assetKey);
+      if (assetKey === 'BTC') startWsLatencyPing();
     };
 
-    deltaWs.onmessage = (evt) => {
-      try {
-        const data = JSON.parse(evt.data);
-        const msgType = data.type || data.channel || data.name || '';
+    sock.onmessage = _handleDeltaWsMessage;
 
-        // Delta WebSocket Heartbeat Ping/Pong response
-        if (msgType === 'pong' && wsPingSentTime > 0) {
-          const rtt = Math.round(performance.now() - wsPingSentTime);
-          wsEstimatedRtt = Math.max(2, rtt);
-          if (wsMinRawDiff !== null) {
-            wsClockOffset = wsMinRawDiff - (wsEstimatedRtt / 2);
-          }
-          if (!window._hasL1OrderbookTicks) {
-            updateNavLatencyDisplay(Math.round(wsEstimatedRtt / 2));
-          }
-          return;
+    sock.onclose = () => {
+      console.log(`[Delta WS ${assetKey}] WebSocket disconnected. Reconnecting in 2s...`);
+      if (assetKey === 'BTC') {
+        stopWsLatencyPing();
+        if (!deltaWsEth || deltaWsEth.readyState !== WebSocket.OPEN) {
+          updateNavLatencyDisplay(null);
         }
-
-        const sym = (data.symbol || data.sy || (data.underlying_asset_symbol ? `${data.underlying_asset_symbol}USD` : '')).toUpperCase();
-        const currentUnderlying = (document.getElementById('selUnderlying')?.value || 'BTC').toUpperCase();
-        const expectedSymbol = `${currentUnderlying}USD`;
-
-        // Calculate true WebSocket market data arrival latency from real-time ob_l1 ticks on primary underlying
-        const rawTs = data.ts || data.lts || data.timestamp;
-        if (rawTs && data.action !== 'snapshot' && (msgType === 'ob_l1' || msgType === 'l1_orderbook') && (sym === 'BTCUSD' || sym === 'ETHUSD' || sym === expectedSymbol)) {
-          window._hasL1OrderbookTicks = true;
-          const nowMs = Date.now();
-          const tsRaw = Number(rawTs);
-          const tsMs = tsRaw > 1e14 ? (tsRaw / 1000) : (tsRaw > 1e11 ? tsRaw : tsRaw * 1000);
-          const rawDiff = nowMs - tsMs;
-          if (wsMinRawDiff === null || rawDiff < wsMinRawDiff) {
-            wsMinRawDiff = rawDiff;
-            wsClockOffset = wsMinRawDiff - (wsEstimatedRtt / 2);
-          }
-          const dataLatency = Math.max(1, Math.round(rawDiff - (wsClockOffset !== null ? wsClockOffset : 0)));
-          window.wsLastDataLatencyMs = dataLatency;
-          scheduleNavLatencyUpdate(dataLatency);
-        }
-
-        if (
-          (msgType === 'ob_l1' || msgType === 'v2/ticker' || msgType === 'ticker' || msgType === 'spot_price' || data.close !== undefined || data.mark_price !== undefined) &&
-          (sym === expectedSymbol || sym === currentUnderlying || (data.underlying_asset_symbol && data.underlying_asset_symbol.toUpperCase() === currentUnderlying))
-        ) {
-          applyLiveTickUpdate(data);
-        }
-
-        // Live streaming for active strategy leg quotes
-        if (typeof handleLegTickUpdate === 'function') {
-          handleLegTickUpdate(data);
-        }
-
-        // Live streaming for active Option Chain quotes
-        if (typeof handleOptionChainTickUpdate === 'function') {
-          handleOptionChainTickUpdate(data);
-        }
-
-        // Live tick-by-tick streaming for Market Making Strike Selection
-        if (typeof handleMmStrikesTickUpdate === 'function') {
-          handleMmStrikesTickUpdate(data);
-        }
-      } catch (err) { }
+      }
+      setTimeout(() => _connectSplitWs(assetKey), 2000);
     };
 
-    deltaWs.onclose = () => {
-      console.log('[Delta WS] WebSocket disconnected. Reconnecting in 2s...');
-      stopWsLatencyPing();
-      updateNavLatencyDisplay(null);
-      setTimeout(initDeltaWebSocket, 2000);
-    };
-
-    deltaWs.onerror = (err) => {
-      console.warn('[Delta WS] WebSocket notice:', err);
+    sock.onerror = (err) => {
+      console.warn(`[Delta WS ${assetKey}] WebSocket notice:`, err);
     };
   } catch (e) {
-    console.error('[Delta WS] Failed to init WebSocket:', e);
+    console.error(`[Delta WS ${assetKey}] Failed to init WebSocket:`, e);
   }
+}
+
+function initDeltaWebSocket() {
+  _connectSplitWs('BTC');
+  _connectSplitWs('ETH');
 }
 
 const wsSkipMarkSymbols = new Set();
 
-function _sendWsSubscribeChunks(symbolsList, includeMarkPrice = true) {
-  if (!deltaWs || deltaWs.readyState !== WebSocket.OPEN || !symbolsList || symbolsList.length === 0) return;
-  const chunkSize = 40;
-  for (let i = 0; i < symbolsList.length; i += chunkSize) {
-    const chunk = symbolsList.slice(i, i + chunkSize);
-    const channels = [
-      { name: 'ob_l1', symbols: chunk }
-    ];
-    if (includeMarkPrice) {
-      channels.push({ name: 'mark_price', symbols: chunk });
+function _sendWsSubscribeChunks(symbolsList, includeMarkPrice = true, targetSock = null) {
+  if (!symbolsList || symbolsList.length === 0) return;
+  if (targetSock) {
+    if (targetSock.readyState !== WebSocket.OPEN) return;
+    const chunkSize = 40;
+    for (let i = 0; i < symbolsList.length; i += chunkSize) {
+      const chunk = symbolsList.slice(i, i + chunkSize);
+      const channels = [{ name: 'ob_l1', symbols: chunk }];
+      if (includeMarkPrice) channels.push({ name: 'mark_price', symbols: chunk });
+      targetSock.send(JSON.stringify({ type: 'subscribe', payload: { channels } }));
     }
-    deltaWs.send(JSON.stringify({
-      type: 'subscribe',
-      payload: { channels }
-    }));
+    return;
+  }
+
+  const btcList = [];
+  const ethList = [];
+  symbolsList.forEach(s => {
+    const u = String(s).toUpperCase();
+    if (u.includes('ETH')) ethList.push(u);
+    else btcList.push(u);
+  });
+  if (btcList.length > 0 && deltaWsBtc && deltaWsBtc.readyState === WebSocket.OPEN) {
+    _sendWsSubscribeChunks(btcList, includeMarkPrice, deltaWsBtc);
+  }
+  if (ethList.length > 0 && deltaWsEth && deltaWsEth.readyState === WebSocket.OPEN) {
+    _sendWsSubscribeChunks(ethList, includeMarkPrice, deltaWsEth);
   }
 }
 
@@ -650,38 +680,41 @@ function addSubscribedSymbols(symbols, options = {}) {
     }
   });
 
-  if (deltaWs && deltaWs.readyState === WebSocket.OPEN) {
-    if (newlyAddedWithMark.length > 0) _sendWsSubscribeChunks(newlyAddedWithMark, true);
-    if (newlyAddedNoMark.length > 0) _sendWsSubscribeChunks(newlyAddedNoMark, false);
-  }
+  if (newlyAddedWithMark.length > 0) _sendWsSubscribeChunks(newlyAddedWithMark, true);
+  if (newlyAddedNoMark.length > 0) _sendWsSubscribeChunks(newlyAddedNoMark, false);
 }
 
-function subscribeActiveSymbols() {
-  if (!deltaWs || deltaWs.readyState !== WebSocket.OPEN) return;
+function subscribeActiveSymbols(onlyAsset = null) {
   const currentUnderlying = (document.getElementById('selUnderlying')?.value || 'BTC').toUpperCase();
-  const allSyms = Array.from(new Set([...subscribedSymbols, `${currentUnderlying}USD`]));
+  const targets = onlyAsset ? [onlyAsset.toUpperCase()] : ['BTC', 'ETH'];
 
-  const withMark = [];
-  const noMark = [];
-  allSyms.forEach(s => {
-    if (wsSkipMarkSymbols.has(s)) noMark.push(s);
-    else withMark.push(s);
+  targets.forEach(asset => {
+    const sock = asset === 'ETH' ? deltaWsEth : deltaWsBtc;
+    if (!sock || sock.readyState !== WebSocket.OPEN) return;
+
+    const allSyms = Array.from(new Set([
+      ...subscribedSymbols.filter(s => asset === 'ETH' ? s.includes('ETH') : !s.includes('ETH')),
+      `${asset}USD`
+    ]));
+
+    const withMark = [];
+    const noMark = [];
+    allSyms.forEach(s => {
+      if (wsSkipMarkSymbols.has(s)) noMark.push(s);
+      else withMark.push(s);
+    });
+
+    if (withMark.length > 0) _sendWsSubscribeChunks(withMark, true, sock);
+    if (noMark.length > 0) _sendWsSubscribeChunks(noMark, false, sock);
+
+    // Subscribe to underlying spot price feed on this socket
+    try {
+      sock.send(JSON.stringify({
+        type: 'subscribe',
+        payload: { channels: [{ name: 'spot_price', symbols: [asset] }] }
+      }));
+    } catch (e) { }
   });
-
-  if (withMark.length > 0) _sendWsSubscribeChunks(withMark, true);
-  if (noMark.length > 0) _sendWsSubscribeChunks(noMark, false);
-
-  // Also subscribe to underlying spot price feed
-  try {
-    deltaWs.send(JSON.stringify({
-      type: 'subscribe',
-      payload: {
-        channels: [
-          { name: 'spot_price', symbols: [currentUnderlying] }
-        ]
-      }
-    }));
-  } catch (e) { }
 }
 
 function applyLiveTickUpdate(data) {
