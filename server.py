@@ -12,7 +12,7 @@ import queue
 import threading
 import logging
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from flask import Flask, jsonify, request, send_from_directory, make_response, send_file, Response
@@ -201,6 +201,21 @@ def _start_log_rotation_daemon():
     t = threading.Thread(target=_rotate_loop, name="log_rotation_daemon", daemon=True)
     t.start()
 
+_TUNNEL_UTC_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})Z\b")
+
+
+def _format_tunnel_line_ist(line: str) -> str:
+    """Converts leading UTC ISO timestamp (YYYY-MM-DDTHH:MM:SSZ) in cloudflared logs to IST (+05:30)."""
+    m = _TUNNEL_UTC_RE.match(line or "")
+    if not m:
+        return line
+    try:
+        dt_ist = datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S") + timedelta(hours=5, minutes=30)
+        return f"[{dt_ist.strftime('%Y-%m-%d %H:%M:%S')}]" + line[len(m.group(0)):]
+    except Exception:
+        return line
+
+
 def _is_noisy_tunnel_line(line: str) -> bool:
     """Filters harmless client-disconnect noise from Cloudflare Tunnel logs so real errors stay visible."""
     low = (line or "").lower()
@@ -236,7 +251,7 @@ def _start_tunnel_log_watcher():
                     for nl in new_lines:
                         nl_str = nl.strip()
                         if nl_str and not _is_noisy_tunnel_line(nl_str):
-                            log_broadcaster.broadcast(nl_str, source="tunnel")
+                            log_broadcaster.broadcast(_format_tunnel_line_ist(nl_str), source="tunnel")
             except Exception:
                 pass
 
@@ -2353,7 +2368,11 @@ def get_system_logs():
             tunnel_path = BASE_DIR / "logs" / "tunnel.log"
             if tunnel_path.exists():
                 try:
-                    all_lines = [l for l in _read_log_tail_lines(tunnel_path, max_bytes=tail_bytes) if not _is_noisy_tunnel_line(l)]
+                    all_lines = [
+                        _format_tunnel_line_ist(l)
+                        for l in _read_log_tail_lines(tunnel_path, max_bytes=tail_bytes)
+                        if not _is_noisy_tunnel_line(l)
+                    ]
                     total_tunnel_lines = len(all_lines)
                     if search_query:
                         sq = search_query.lower()
