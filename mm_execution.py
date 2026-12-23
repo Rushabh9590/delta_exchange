@@ -617,9 +617,26 @@ class MMTradeCycle:
 
     def to_dict(self) -> dict:
         """Serializes current trade status for API and Dashboard consumption."""
-        # Ensure fresh bid & ask are available for UI monitor
+        # Always refresh live bid & ask from public WS when available so UI Bid/Ask stays live
+        # even when Buy Peg is unticked/steady.
         bid = self.current_bid
         ask = self.current_ask
+        try:
+            wq = self.public_ws.get_latest_quote(self.symbol) if getattr(self, "public_ws", None) else None
+            if not wq or (not wq.get("bid") and not wq.get("ask")):
+                from websocket import get_public_ws_manager
+                pws = get_public_ws_manager([self.symbol])
+                if pws:
+                    wq = pws.get_latest_quote(self.symbol)
+            if wq:
+                if wq.get("bid") is not None:
+                    bid = float(wq["bid"])
+                    self.current_bid = bid
+                if wq.get("ask") is not None:
+                    ask = float(wq["ask"])
+                    self.current_ask = ask
+        except Exception:
+            pass
         if bid is None or ask is None:
             try:
                 if getattr(self, "public_ws", None):
@@ -3077,13 +3094,13 @@ class MMTradeCycle:
         """Dynamically floats BUY order with market bids while preventing adverse selection via Minimum Spread Guard."""
         if not self.buy_order_id or self.buy_unfilled_qty <= 0:
             return
-        if not getattr(self, "auto_buy_peg_enabled", True):
-            return
         self.fetch_live_quote()
         comp_bid = self.get_external_best_bid()
         comp_ask = self.get_external_best_ask()
         self.competitor_bid = comp_bid
         self.competitor_ask = comp_ask
+        if not getattr(self, "auto_buy_peg_enabled", True):
+            return
 
         is_manual_buy = getattr(self, "manual_buy_override", False) and getattr(self, "manual_buy_price", None) is not None
         edge_guard_en, edge_pause_pct, _ = self._get_edge_guard_config()
