@@ -3886,6 +3886,12 @@ class DeltaMMEngine:
         self.history_cycles.append(trade_data)
         if len(self.history_cycles) > max_items:
             self.history_cycles = self.history_cycles[-max_items:]
+        try:
+            from journal import record_cycle_to_journal
+            rate = float(trade_data.get("usd_to_inr_rate") or 85.0) if isinstance(trade_data, dict) else 85.0
+            record_cycle_to_journal(trade_data, usd_to_inr_rate=rate)
+        except Exception:
+            pass
 
     def on_cycle_state_changed(self, cycle: MMTradeCycle):
         """Called whenever a trade cycle updates its state."""

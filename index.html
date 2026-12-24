@@ -113,6 +113,19 @@
           Edge</span>
       </button>
 
+      <!-- Menu Item 4b: Trading Journal -->
+      <button class="drawer-menu-item" id="drawerNavJournal" onclick="navigateToTab('journal')">
+        <div class="drawer-item-icon" style="background: rgba(168, 85, 247, 0.15); color: #c084fc;">
+          📓
+        </div>
+        <div class="drawer-item-text">
+          <span class="drawer-item-title">Trading Journal</span>
+          <span class="drawer-item-desc">Trade History, KPIs &amp; Notes</span>
+        </div>
+        <span class="drawer-badge"
+          style="background: rgba(168, 85, 247, 0.15); color: #c084fc; border-color: rgba(168, 85, 247, 0.3);">Journal</span>
+      </button>
+
       <!-- Section: Settings -->
       <div class="drawer-section-label" style="margin-top: 8px;">SETTINGS &amp; LOGS</div>
 
@@ -1353,6 +1366,92 @@
       </div>
     </div>
 
+    <!-- ===================================================================== -->
+    <!-- VIEW 6: TRADING JOURNAL                                               -->
+    <!-- ===================================================================== -->
+    <div id="viewJournal" class="tab-view">
+      <div class="mm-strikes-panel">
+        <div class="mm-header" style="margin-bottom: 14px;">
+          <div>
+            <h2 class="section-title" style="margin:0;">📓 Trading Journal</h2>
+            <div style="font-size:0.75rem; color:#94a3b8; margin-top:3px;">Auto-recorded MM trade cycles with KPIs, tags, notes &amp; CSV export</div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <button type="button" class="btn btn-sm" onclick="loadTradingJournal()" style="background:rgba(56,189,248,0.15); color:#38bdf8; border:1px solid rgba(56,189,248,0.35); padding:6px 12px; border-radius:6px; font-weight:700; cursor:pointer;">🔄 Refresh</button>
+            <button type="button" class="btn btn-sm" onclick="exportTradingJournalCsv()" style="background:rgba(16,185,129,0.15); color:#34d399; border:1px solid rgba(16,185,129,0.35); padding:6px 12px; border-radius:6px; font-weight:700; cursor:pointer;">⬇ Export CSV</button>
+          </div>
+        </div>
+
+        <div class="mm-stats-grid" style="grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin-bottom: 14px;">
+          <div class="mm-stat-card">
+            <span class="mm-stat-label">Total Trades</span>
+            <span class="mm-stat-val" id="jrKpiTotal">0</span>
+          </div>
+          <div class="mm-stat-card">
+            <span class="mm-stat-label">Win Rate</span>
+            <span class="mm-stat-val text-green" id="jrKpiWinRate">0.0%</span>
+          </div>
+          <div class="mm-stat-card">
+            <span class="mm-stat-label">Net Realized PnL</span>
+            <span class="mm-stat-val" id="jrKpiNetPnl">$0.0000 (₹0.00)</span>
+          </div>
+          <div class="mm-stat-card">
+            <span class="mm-stat-label">Avg Hold Time</span>
+            <span class="mm-stat-val" id="jrKpiAvgHold">0s</span>
+          </div>
+          <div class="mm-stat-card">
+            <span class="mm-stat-label">Profit Factor</span>
+            <span class="mm-stat-val" id="jrKpiProfitFactor">0.00</span>
+          </div>
+        </div>
+
+        <div class="mm-controls-bar" style="margin-bottom: 14px; flex-wrap: wrap;">
+          <select id="jrSelUnderlying" onchange="loadTradingJournal()" class="mm-filter-input" style="width:auto; padding:5px 10px;">
+            <option value="ALL">All Assets</option>
+            <option value="BTC">BTC</option>
+            <option value="ETH">ETH</option>
+          </select>
+          <select id="jrSelAccount" onchange="loadTradingJournal()" class="mm-filter-input" style="width:auto; padding:5px 10px;">
+            <option value="ALL">All Accounts</option>
+            <option value="SUB">SUB</option>
+            <option value="MAIN">MAIN</option>
+          </select>
+          <select id="jrSelOutcome" onchange="loadTradingJournal()" class="mm-filter-input" style="width:auto; padding:5px 10px;">
+            <option value="ALL">All Outcomes</option>
+            <option value="PROFIT">PROFIT</option>
+            <option value="COST_FLOOR">COST FLOOR</option>
+            <option value="LOSS">LOSS</option>
+            <option value="CANCELLED">CANCELLED</option>
+          </select>
+          <input type="date" id="jrInpFrom" onchange="loadTradingJournal()" class="mm-filter-input" style="width:auto;" title="From Date" />
+          <input type="date" id="jrInpTo" onchange="loadTradingJournal()" class="mm-filter-input" style="width:auto;" title="To Date" />
+          <input type="text" id="jrInpSearch" oninput="loadTradingJournal()" class="mm-filter-input" placeholder="Search symbol, tag, or note..." style="min-width:200px; flex:1;" />
+        </div>
+
+        <div class="mm-table-wrapper">
+          <table class="mm-table">
+            <thead>
+              <tr>
+                <th class="text-left">Closed At</th>
+                <th class="text-left">Trade ID</th>
+                <th class="text-left">Symbol</th>
+                <th class="text-center">Acct</th>
+                <th class="text-right">Buy / Sell Qty</th>
+                <th class="text-right">Avg Buy</th>
+                <th class="text-right">Avg Sell</th>
+                <th class="text-center">Hold</th>
+                <th class="text-right">Net PnL</th>
+                <th class="text-center">Result</th>
+              </tr>
+            </thead>
+            <tbody id="jrTbody">
+              <tr><td colspan="10" style="text-align:center; padding:28px; color:var(--text-muted);">Loading trading journal...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
   </main>
 
   <!-- Footer -->
@@ -2037,13 +2136,14 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Modular Scripts Execution in Dependency Order -->
-  <script src="/static/js/api.js?v=4.5.3"></script>
+  <script src="/static/js/api.js?v=4.5.4"></script>
   <script src="/static/js/positions.js?v=3.6.2"></script>
   <script src="/static/js/multileg.js?v=3.4.1"></script>
   <script src="/static/js/option_order_modal.js?v=3.7.0"></script>
   <script src="/static/js/optionchain.js?v=3.7.1"></script>
   <script src="/static/js/mm_strikes.js?v=4.7.0"></script>
-  <script src="/static/js/app.js?v=4.5.6"></script>
+  <script src="/static/js/journal.js?v=1.0.2"></script>
+  <script src="/static/js/app.js?v=4.5.8"></script>
 </body>
 
 </html>
