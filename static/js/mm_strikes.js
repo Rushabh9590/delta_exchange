@@ -1478,7 +1478,66 @@ function open1LotMmModalBySymbol(symbol) {
 
   if (modal) {
     modal.style.display = 'flex';
+    setTimeout(() => {
+      if (btnLaunch && !btnLaunch.disabled) btnLaunch.focus();
+    }, 25);
   }
+}
+
+if (!window._mmTradeModalKeyBound) {
+  window._mmTradeModalKeyBound = true;
+  document.addEventListener('keydown', (e) => {
+    const modal = document.getElementById('mmTradeModal');
+    if (!modal || modal.style.display === 'none' || modal.style.display === '') return;
+
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close1LotMmModal();
+      return;
+    }
+
+    const cancelBtn = modal.querySelector('button[onclick="close1LotMmModal()"]');
+    const btnLaunch = document.getElementById('btnLaunchMmTrade');
+
+    if (e.key === 'Enter') {
+      if (document.activeElement === cancelBtn) {
+        e.preventDefault();
+        close1LotMmModal();
+      } else if (btnLaunch && !btnLaunch.disabled) {
+        e.preventDefault();
+        confirmAndLaunch1LotTrade();
+      }
+      return;
+    }
+
+    if (e.key === 'Tab' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const focusables = [
+        document.getElementById('mmModalInpSize'),
+        document.getElementById('mmModalInpBuyPrice'),
+        document.getElementById('mmModalInpSellPrice'),
+        cancelBtn,
+        btnLaunch
+      ].filter(el => el && !el.disabled && el.offsetParent !== null);
+      if (focusables.length === 0) return;
+
+      e.preventDefault();
+      const curIdx = focusables.indexOf(document.activeElement);
+      const goPrev = (e.key === 'ArrowUp') || (e.key === 'Tab' && e.shiftKey);
+      let nextIdx;
+      if (curIdx === -1) {
+        nextIdx = goPrev ? focusables.length - 1 : 0;
+      } else {
+        nextIdx = goPrev
+          ? (curIdx - 1 + focusables.length) % focusables.length
+          : (curIdx + 1) % focusables.length;
+      }
+      const targetEl = focusables[nextIdx];
+      targetEl.focus();
+      if (targetEl.tagName === 'INPUT' && typeof targetEl.select === 'function') {
+        targetEl.select();
+      }
+    }
+  });
 }
 
 /**
