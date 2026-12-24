@@ -118,17 +118,21 @@ def _normalize_cycle_to_entry(cycle_dict: dict, existing: dict | None = None, us
 
 
 def record_cycle_to_journal(cycle_dict: dict, usd_to_inr_rate: float = 85.0) -> dict | None:
-    """Records or updates a finished MM trade cycle in trading_journal.json."""
+    """Records or updates a finished MM trade cycle in trading_journal.json (skips CANCELLED/ERROR)."""
     if not isinstance(cycle_dict, dict) or not cycle_dict.get("trade_id"):
+        return None
+    st = str(cycle_dict.get("state") or "").upper()
+    if st in ("CANCELLED", "ERROR", "REJECTED_MAX_OI"):
         return None
     with _JOURNAL_LOCK:
         entries = _load_entries_unlocked()
         tid = cycle_dict["trade_id"]
         entry = _normalize_cycle_to_entry(cycle_dict, existing=entries.get(tid), usd_to_inr_rate=usd_to_inr_rate)
-        if entry:
+        if entry and entry.get("outcome") != "CANCELLED":
             entries[tid] = entry
             _save_entries_unlocked(entries)
-        return entry
+            return entry
+        return None
 
 
 def backfill_from_history(history_cycles: list[dict], usd_to_inr_rate: float = 85.0) -> int:
@@ -141,10 +145,13 @@ def backfill_from_history(history_cycles: list[dict], usd_to_inr_rate: float = 8
         for h in history_cycles:
             if not isinstance(h, dict):
                 continue
+            st = str(h.get("state") or "").upper()
+            if st in ("CANCELLED", "ERROR", "REJECTED_MAX_OI"):
+                continue
             tid = h.get("trade_id")
             if tid and tid not in entries:
                 entry = _normalize_cycle_to_entry(h, existing=None, usd_to_inr_rate=usd_to_inr_rate)
-                if entry:
+                if entry and entry.get("outcome") != "CANCELLED":
                     entries[tid] = entry
                     added += 1
         if added > 0:
@@ -191,6 +198,8 @@ def get_journal(
 
     filtered = []
     for e in all_entries:
+        if str(e.get("state") or "").upper() in ("CANCELLED", "ERROR", "REJECTED_MAX_OI") or e.get("outcome") == "CANCELLED":
+            continue
         if u_filter != "ALL" and e.get("underlying") != u_filter:
             continue
         if a_filter != "ALL" and e.get("account") != a_filter:
