@@ -1374,11 +1374,118 @@ let mmActiveTradesCache = [];
 let mmSelectedTradeItem = null;
 let mmTradePollTimer = null;
 let mmExpandedCycles = new Set();
+const mmLaunchingSymbols = new Set();
 
 /**
- * Opens 1-Lot MM Trade Setup Modal for a selected strike
+ * Directly launches an MM Trade Cycle for a selected strike (1-Click Launch, no modal popup)
  */
-function open1LotMmModalBySymbol(symbol) {
+async function open1LotMmModalBySymbol(symbol) {
+  if (!symbol) return;
+  const sym = symbol.toUpperCase().trim();
+
+  // Guard against starting duplicate trade on active strike
+  const activeInfo = getActiveTradeOrPositionForSymbol(sym);
+  if (activeInfo) {
+    handleActiveTradeBtnClick(sym);
+    return;
+  }
+
+  // Prevent accidental double-click while launch request is in flight
+  if (mmLaunchingSymbols.has(sym)) return;
+
+  let item = null;
+  if (mmLastData && mmLastData.all_strikes) {
+    item = mmLastData.all_strikes.find(x => x && x.symbol && x.symbol.toUpperCase() === sym);
+  }
+
+  if (!item) {
+    if (typeof showToast === 'function') showToast(`Could not find details for ${sym}`, 'error');
+    return;
+  }
+
+  // Guard against Max OI Breached (Delta Exchange Reduce-Only Mode)
+  if (item.oi_reduce_only_mode) {
+    if (typeof showToast === 'function') {
+      showToast(`⛔ ${sym} cannot be traded: Delta Exchange has placed this strike into Reduce-Only mode because Max Open Interest is breached. Please choose an adjacent strike.`, 'error');
+    }
+    return;
+  }
+
+  const isEth = (item.underlying === 'ETH') || (item.symbol && item.symbol.includes('ETH'));
+  const tick = item.tick_size ? item.tick_size : (isEth ? 0.01 : 0.1);
+  const bidVal = item.bid !== null && item.bid > 0 ? item.bid : 0;
+  const askVal = item.ask !== null && item.ask > 0 ? item.ask : 0;
+
+  // Recommended entry price: Best Bid + 1 Tick (if below ask), else Best Bid
+  let recBuy = bidVal > 0 ? bidVal : 1.0;
+  if (askVal > 0 && (bidVal + tick) < askVal) {
+    recBuy = bidVal + tick;
+  }
+  recBuy = Math.round(recBuy / tick) * tick;
+
+  // Recommended target exit: Best Ask - 1 Tick
+  let recSell = askVal > 0 ? (askVal - tick) : (recBuy + 1.0);
+  if (recSell <= recBuy) recSell = recBuy + tick;
+  recSell = Math.round(recSell / tick) * tick;
+
+  const buyPrice = parseFloat(recBuy.toFixed(2));
+  const sellPrice = parseFloat(recSell.toFixed(2));
+  const tradeSize = Math.max(1, getMmOrderLotSize(item.symbol, buyPrice));
+  const activeAcct = window.currentActiveAccount || 'sub';
+
+  mmLaunchingSymbols.add(sym);
+  const rowBtn = document.querySelector(`#mm-row-${sym} .mm-action-btn`);
+  const prevBtnText = rowBtn ? rowBtn.textContent : null;
+  if (rowBtn) {
+    rowBtn.disabled = true;
+    rowBtn.textContent = 'Placing...';
+  }
+
+  try {
+    const payload = {
+      symbol: item.symbol,
+      size: tradeSize,
+      entry_price: buyPrice,
+      target_exit_price: sellPrice,
+      sizing_mode: window.profileSizingMode || 'fixed_lot',
+      fixed_amount_inr: window.profileFixedAmountInr || 100,
+      usd_to_inr_rate: window.profileUsdInrRate || window.usdToInrRate || 85,
+      cost_to_cost_ticks: window.profileCostToCostTicks !== undefined ? window.profileCostToCostTicks : undefined,
+      min_spread_pct: 0.60,
+      account: activeAcct
+    };
+
+    const res = await ApiService.startMMTrade(payload);
+
+    if (res && res.success) {
+      if (typeof showToast === 'function') {
+        showToast(`${tradeSize}-Lot MM Cycle launched for ${item.symbol} on [${activeAcct.toUpperCase()}]!`, 'success');
+      }
+      pollActiveMmTrades();
+    } else {
+      if (typeof showToast === 'function') {
+        showToast(`Trade failed: ${res?.error || 'Unknown error'}`, 'error');
+      }
+    }
+  } catch (err) {
+    if (typeof showToast === 'function') {
+      showToast(`Error: ${err.message}`, 'error');
+    }
+  } finally {
+    mmLaunchingSymbols.delete(sym);
+    if (rowBtn && document.body.contains(rowBtn)) {
+      rowBtn.disabled = false;
+      if (prevBtnText !== null && rowBtn.textContent === 'Placing...') {
+        rowBtn.textContent = prevBtnText;
+      }
+    }
+  }
+}
+
+/**
+ * Legacy modal opener (kept for compatibility if called directly)
+ */
+function open1LotMmModalDialog(symbol) {
   if (!symbol) return;
   const sym = symbol.toUpperCase().trim();
 
