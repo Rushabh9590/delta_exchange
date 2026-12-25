@@ -34,16 +34,24 @@ def _infer_underlying(symbol: str) -> str:
     return "OTHER"
 
 
+def _is_executed_trade(d: dict) -> bool:
+    """True when at least 1 lot was bought/sold or non-zero realized PnL exists (skips 0-fill cancelled/rejected orders)."""
+    if not isinstance(d, dict):
+        return False
+    buy_q = int(d.get("buy_filled_qty") if "buy_filled_qty" in d else (d.get("buy_qty") or 0) or 0)
+    sell_q = int(d.get("sell_filled_qty") if "sell_filled_qty" in d else (d.get("sell_qty") or 0) or 0)
+    pnl = abs(float(d.get("realized_pnl") if "realized_pnl" in d else (d.get("realized_pnl_usd") or 0.0) or 0.0))
+    return buy_q > 0 or sell_q > 0 or pnl >= 0.00001
+
+
 def _infer_outcome(state: str, realized_pnl: float) -> str:
     st = (state or "").upper()
-    if st == "COMPLETED_COST":
-        return "COST_FLOOR"
-    if realized_pnl > 0.00001 or st == "COMPLETED_PROFIT":
-        return "PROFIT"
     if realized_pnl < -0.00001:
         return "LOSS"
-    if st == "CANCELLED":
-        return "CANCELLED"
+    if realized_pnl > 0.00001 or st == "COMPLETED_PROFIT":
+        return "PROFIT"
+    if st == "COMPLETED_COST":
+        return "COST_FLOOR"
     return "BREAKEVEN"
 
 
@@ -118,17 +126,16 @@ def _normalize_cycle_to_entry(cycle_dict: dict, existing: dict | None = None, us
 
 
 def record_cycle_to_journal(cycle_dict: dict, usd_to_inr_rate: float = 85.0) -> dict | None:
-    """Records or updates a finished MM trade cycle in trading_journal.json (skips CANCELLED/ERROR)."""
+    """Records or updates any executed MM trade cycle in trading_journal.json (skips 0-fill cancelled/rejected orders)."""
     if not isinstance(cycle_dict, dict) or not cycle_dict.get("trade_id"):
         return None
-    st = str(cycle_dict.get("state") or "").upper()
-    if st in ("CANCELLED", "ERROR", "REJECTED_MAX_OI"):
+    if not _is_executed_trade(cycle_dict):
         return None
     with _JOURNAL_LOCK:
         entries = _load_entries_unlocked()
         tid = cycle_dict["trade_id"]
         entry = _normalize_cycle_to_entry(cycle_dict, existing=entries.get(tid), usd_to_inr_rate=usd_to_inr_rate)
-        if entry and entry.get("outcome") != "CANCELLED":
+        if entry:
             entries[tid] = entry
             _save_entries_unlocked(entries)
             return entry
@@ -136,22 +143,19 @@ def record_cycle_to_journal(cycle_dict: dict, usd_to_inr_rate: float = 85.0) -> 
 
 
 def backfill_from_history(history_cycles: list[dict], usd_to_inr_rate: float = 85.0) -> int:
-    """Imports any historical MM cycles from memory/disk that are not yet in trading_journal.json."""
+    """Imports executed historical MM cycles from memory/disk that are not yet in trading_journal.json."""
     if not history_cycles:
         return 0
     added = 0
     with _JOURNAL_LOCK:
         entries = _load_entries_unlocked()
         for h in history_cycles:
-            if not isinstance(h, dict):
-                continue
-            st = str(h.get("state") or "").upper()
-            if st in ("CANCELLED", "ERROR", "REJECTED_MAX_OI"):
+            if not isinstance(h, dict) or not _is_executed_trade(h):
                 continue
             tid = h.get("trade_id")
             if tid and tid not in entries:
                 entry = _normalize_cycle_to_entry(h, existing=None, usd_to_inr_rate=usd_to_inr_rate)
-                if entry and entry.get("outcome") != "CANCELLED":
+                if entry:
                     entries[tid] = entry
                     added += 1
         if added > 0:
@@ -198,7 +202,7 @@ def get_journal(
 
     filtered = []
     for e in all_entries:
-        if str(e.get("state") or "").upper() in ("CANCELLED", "ERROR", "REJECTED_MAX_OI") or e.get("outcome") == "CANCELLED":
+        if not _is_executed_trade(e):
             continue
         if u_filter != "ALL" and e.get("underlying") != u_filter:
             continue
