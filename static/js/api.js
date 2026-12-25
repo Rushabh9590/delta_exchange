@@ -605,6 +605,20 @@ const ApiService = {
     return await res.json();
   },
 
+  async getAutoTradeStatus() {
+    const res = await fetch('/api/mm/auto-trade/status');
+    return await res.json();
+  },
+
+  async toggleAutoTrade(payload = {}) {
+    const res = await fetch('/api/mm/auto-trade/toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return await res.json();
+  },
+
   /**
    * Fetches real-time and historical execution logs (MM trades, server console, and tunnel)
    */

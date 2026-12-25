@@ -935,6 +935,13 @@
           </div>
 
           <div class="oc-controls-bar">
+            <!-- Auto Trade Mode Toggle -->
+            <button type="button" id="btnAutoTradeToggle" class="mm-btn-autopeg" onclick="toggleAutoTradeMode()"
+              title="Automatically launch MM trades on qualified strikes after the configured Waiting Period"
+              style="padding: 6px 12px; font-size: 0.78rem; font-weight: 700; border-radius: 7px; border: 1px solid rgba(148,163,184,0.35); background: rgba(15,23,42,0.8); color: #94a3b8; cursor: pointer;">
+              🤖 Auto: OFF
+            </button>
+
             <!-- Asset Tabs -->
             <div class="mm-asset-tabs">
               <button type="button" class="mm-asset-btn active" data-asset="ALL"
@@ -1303,6 +1310,59 @@
             </div>
             <div style="font-size: 0.7rem; color: #94a3b8; margin-top: 6px; line-height: 1.4;">
               Cancels active BUY order if live Spread Ticks drop below Pause Ticks, and automatically re-places BUY at live Best Bid once Spread Ticks widen to Resume Ticks (held SELL exits stay active).
+            </div>
+          </div>
+
+          <!-- Auto Trade Mode Settings -->
+          <div
+            style="background: rgba(16, 185, 129, 0.06); border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 10px; padding: 14px;">
+            <div style="font-size: 0.82rem; color: #10b981; font-weight: 700; margin-bottom: 10px;">
+              🤖 Auto Trade Mode Settings
+            </div>
+            <div style="margin-bottom: 10px;">
+              <label style="font-size: 0.72rem; color: #94a3b8; font-weight: 600; display: block; margin-bottom: 4px;">Auto Trade Size Mode:</label>
+              <select id="profileAutoSizingMode" onchange="onProfileAutoSizingModeChange()"
+                style="width: 100%; background: #0b0e14; border: 1px solid rgba(16, 185, 129, 0.45); border-radius: 6px; padding: 7px 10px; color: #e2e8f0; font-weight: 700; font-size: 0.85rem;">
+                <option value="fixed_amount">₹ Fixed Amount (INR) per Auto Trade</option>
+                <option value="fixed_lot">📦 Fixed Lot Size (BTC / ETH)</option>
+              </select>
+            </div>
+            <div id="profileAutoFixedAmountBox" style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; padding: 10px; margin-bottom: 10px;">
+              <label style="font-size: 0.72rem; color: #94a3b8; font-weight: 600; display: block; margin-bottom: 4px;">Auto Trade Budget (₹ INR):</label>
+              <input type="number" min="1" step="1" id="profileAutoFixedAmountInr" value="100"
+                style="width: 100%; background: #0b0e14; border: 1px solid rgba(16, 185, 129, 0.45); border-radius: 6px; padding: 6px 10px; color: #10b981; font-weight: 700; font-family: monospace; font-size: 1rem;" />
+            </div>
+            <div id="profileAutoFixedLotBox" style="display: none; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+              <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; padding: 10px;">
+                <label style="font-size: 0.72rem; color: #94a3b8; font-weight: 600; display: block; margin-bottom: 4px;">Auto BTC Lots:</label>
+                <input type="number" min="1" id="profileAutoLotSizeBtc" value="50"
+                  style="width: 100%; background: #0b0e14; border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 6px; padding: 6px 10px; color: #f59e0b; font-weight: 700; font-family: monospace; font-size: 1rem;" />
+              </div>
+              <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; padding: 10px;">
+                <label style="font-size: 0.72rem; color: #94a3b8; font-weight: 600; display: block; margin-bottom: 4px;">Auto ETH Lots:</label>
+                <input type="number" min="1" id="profileAutoLotSizeEth" value="10"
+                  style="width: 100%; background: #0b0e14; border: 1px solid rgba(56, 189, 248, 0.4); border-radius: 6px; padding: 6px 10px; color: #38bdf8; font-weight: 700; font-family: monospace; font-size: 1rem;" />
+              </div>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
+              <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; padding: 8px;">
+                <label style="font-size: 0.68rem; color: #fbbf24; font-weight: 700; display: block; margin-bottom: 4px;">⏳ Wait Time (Sec):</label>
+                <input type="number" min="0" max="600" id="profileAutoWaitSec" value="10"
+                  style="width: 100%; background: #0b0e14; border: 1px solid rgba(251, 191, 36, 0.4); border-radius: 6px; padding: 5px 8px; color: #fbbf24; font-weight: 700; font-family: monospace; font-size: 0.95rem;" />
+              </div>
+              <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; padding: 8px;">
+                <label style="font-size: 0.68rem; color: #38bdf8; font-weight: 700; display: block; margin-bottom: 4px;">Max Open:</label>
+                <input type="number" min="1" max="50" id="profileAutoMaxConcurrent" value="5"
+                  style="width: 100%; background: #0b0e14; border: 1px solid rgba(56, 189, 248, 0.4); border-radius: 6px; padding: 5px 8px; color: #38bdf8; font-weight: 700; font-family: monospace; font-size: 0.95rem;" />
+              </div>
+              <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; padding: 8px;">
+                <label style="font-size: 0.68rem; color: #94a3b8; font-weight: 700; display: block; margin-bottom: 4px;">Cooldown (Sec):</label>
+                <input type="number" min="0" max="3600" id="profileAutoCooldownSec" value="60"
+                  style="width: 100%; background: #0b0e14; border: 1px solid rgba(148, 163, 184, 0.4); border-radius: 6px; padding: 5px 8px; color: #e2e8f0; font-weight: 700; font-family: monospace; font-size: 0.95rem;" />
+              </div>
+            </div>
+            <div style="font-size: 0.7rem; color: #94a3b8; margin-top: 6px; line-height: 1.4;">
+              When Auto Mode is ON, a qualified strike must stay inside your filter criteria for <strong>Wait Time</strong> seconds before auto-launching using your selected Auto Trade Size Mode.
             </div>
           </div>
         </div>
@@ -2168,12 +2228,12 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Modular Scripts Execution in Dependency Order -->
-  <script src="/static/js/api.js?v=4.5.4"></script>
+  <script src="/static/js/api.js?v=4.5.5"></script>
   <script src="/static/js/positions.js?v=3.6.2"></script>
   <script src="/static/js/multileg.js?v=3.4.1"></script>
   <script src="/static/js/option_order_modal.js?v=3.7.0"></script>
   <script src="/static/js/optionchain.js?v=3.7.1"></script>
-  <script src="/static/js/mm_strikes.js?v=4.7.5"></script>
+  <script src="/static/js/mm_strikes.js?v=4.7.8"></script>
   <script src="/static/js/journal.js?v=1.0.2"></script>
   <script src="/static/js/app.js?v=4.5.8"></script>
 </body>

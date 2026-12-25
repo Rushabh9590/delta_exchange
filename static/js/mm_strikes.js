@@ -139,7 +139,10 @@ async function initMarketMakingModule() {
         if (chkTg) chkTg.checked = profRes.tick_guard_enabled !== false;
         if (inpTp && profRes.tick_pause_ticks !== undefined) inpTp.value = profRes.tick_pause_ticks;
         if (inpTr && profRes.tick_resume_ticks !== undefined) inpTr.value = profRes.tick_resume_ticks;
+        _applyAutoSettingsToInputs(profRes);
         if (typeof onProfileSizingModeChange === 'function') onProfileSizingModeChange();
+        if (typeof onProfileAutoSizingModeChange === 'function') onProfileAutoSizingModeChange();
+        if (typeof pollAutoTradeStatus === 'function') pollAutoTradeStatus();
 
         if (typeof renderMmTableRows === 'function') {
           renderMmTableRows();
@@ -200,6 +203,10 @@ async function loadMarketMakingStrikes(underlying = null, expiry = null, isBackg
   document.querySelectorAll('.mm-asset-btn').forEach(btn => {
     btn.classList.toggle('active', btn.getAttribute('data-asset') === mmCurrentUnderlying);
   });
+
+  if (window.mmAutoTradeEnabled && typeof syncAutoTradeFiltersIfEnabled === 'function') {
+    syncAutoTradeFiltersIfEnabled();
+  }
 
   const cacheKey = `mm_strikes_cache_${mmCurrentUnderlying}_${mmSelectedExpiry}`;
   const tbody = document.getElementById('mmTbody');
@@ -712,11 +719,18 @@ function getMmOrderLotSize(symbol, priceUsd = null) {
 }
 
 function getMmButtonLabel(symbol) {
+  let label = '';
   if (window.profileSizingMode === 'fixed_amount') {
-    return 'BID';
+    label = 'BID';
+  } else {
+    const lotSize = getMmOrderLotSize(symbol);
+    label = `${lotSize} Lot`;
   }
-  const lotSize = getMmOrderLotSize(symbol);
-  return `${lotSize} Lot`;
+  const symU = (symbol || '').toUpperCase();
+  if (window.mmAutoTradeEnabled && window.mmAutoWaitingMap && window.mmAutoWaitingMap[symU] !== undefined) {
+    return `${label} ⏳${window.mmAutoWaitingMap[symU]}s`;
+  }
+  return label;
 }
 
 /**
@@ -897,7 +911,7 @@ function updateMmRowInPlace(item, sym, elRow) {
           : `<button type="button" class="mm-btn-1lot" data-action="open-modal" data-symbol="${sym}" onclick="open1LotMmModalBySymbol('${sym}')" title="${btnLabel} (No Stop-Loss, No Timeout • Cost-to-Cost or Wait)">
              <span>${btnLabel}</span>
            </button>`;
-    } else if (!isInTrade && !isMaxOi && window.profileSizingMode === 'fixed_amount') {
+    } else if (!isInTrade && !isMaxOi && (window.profileSizingMode === 'fixed_amount' || window.mmAutoTradeEnabled)) {
       const spanEl = existingBtn.querySelector('span');
       if (spanEl && spanEl.textContent !== btnLabel) {
         spanEl.textContent = btnLabel;
@@ -1281,6 +1295,9 @@ function onMmCriteriaChange() {
           min_oi_btc: oBtc.trim() === '' ? 0 : (parseFloat(oBtc) || 0),
           min_oi_eth: oEth.trim() === '' ? 0 : (parseFloat(oEth) || 0)
         }).catch(() => {});
+      }
+      if (window.mmAutoTradeEnabled && typeof syncAutoTradeFiltersIfEnabled === 'function') {
+        syncAutoTradeFiltersIfEnabled();
       }
     } catch (err) { }
 
@@ -2649,7 +2666,9 @@ async function loadProfileSettingsForView() {
       if (chkTg) chkTg.checked = res.tick_guard_enabled !== false;
       if (inpTp && res.tick_pause_ticks !== undefined) inpTp.value = res.tick_pause_ticks;
       if (inpTr && res.tick_resume_ticks !== undefined) inpTr.value = res.tick_resume_ticks;
+      _applyAutoSettingsToInputs(res);
       onProfileSizingModeChange();
+      onProfileAutoSizingModeChange();
 
       const cfg = res.telegram || {};
       const tokenInp = document.getElementById('tgModalBotToken');
@@ -2711,6 +2730,134 @@ function onProfileSizingModeChange() {
   updateProfileFixedAmountHint();
 }
 
+function _applyAutoSettingsToInputs(src) {
+  if (!src) return;
+  const selAutoMode = document.getElementById('profileAutoSizingMode');
+  const inpAutoAmt = document.getElementById('profileAutoFixedAmountInr');
+  const inpAutoBtc = document.getElementById('profileAutoLotSizeBtc');
+  const inpAutoEth = document.getElementById('profileAutoLotSizeEth');
+  const inpAutoWait = document.getElementById('profileAutoWaitSec');
+  const inpAutoMax = document.getElementById('profileAutoMaxConcurrent');
+  const inpAutoCd = document.getElementById('profileAutoCooldownSec');
+  if (selAutoMode && src.auto_sizing_mode) selAutoMode.value = src.auto_sizing_mode;
+  if (inpAutoAmt && src.auto_fixed_amount_inr !== undefined) inpAutoAmt.value = src.auto_fixed_amount_inr;
+  if (inpAutoBtc && src.auto_lot_size_btc !== undefined) inpAutoBtc.value = src.auto_lot_size_btc;
+  if (inpAutoEth && src.auto_lot_size_eth !== undefined) inpAutoEth.value = src.auto_lot_size_eth;
+  if (inpAutoWait && src.auto_wait_seconds !== undefined) inpAutoWait.value = src.auto_wait_seconds;
+  if (inpAutoMax && src.auto_max_concurrent !== undefined) inpAutoMax.value = src.auto_max_concurrent;
+  if (inpAutoCd && src.auto_cooldown_seconds !== undefined) inpAutoCd.value = src.auto_cooldown_seconds;
+}
+
+function onProfileAutoSizingModeChange() {
+  const sel = document.getElementById('profileAutoSizingMode');
+  const lotBox = document.getElementById('profileAutoFixedLotBox');
+  const amtBox = document.getElementById('profileAutoFixedAmountBox');
+  const mode = sel ? sel.value : 'fixed_amount';
+  if (lotBox) lotBox.style.display = mode === 'fixed_amount' ? 'none' : 'grid';
+  if (amtBox) amtBox.style.display = mode === 'fixed_amount' ? 'block' : 'none';
+}
+window.onProfileAutoSizingModeChange = onProfileAutoSizingModeChange;
+
+function _getCurrentMmFilterPayload() {
+  const rawBid = (document.getElementById('mmInpMinBid')?.value ?? '').trim();
+  const rawTicks = (document.getElementById('mmInpMinTicks')?.value ?? '').trim();
+  const rawEdge = (document.getElementById('mmInpMinEdge')?.value ?? '').trim();
+  const rawOiBtc = (document.getElementById('mmInpMinOiBtc')?.value ?? '').trim();
+  const rawOiEth = (document.getElementById('mmInpMinOiEth')?.value ?? '').trim();
+  return {
+    underlying: (typeof mmCurrentUnderlying !== 'undefined' && mmCurrentUnderlying) ? mmCurrentUnderlying : 'ALL',
+    min_bid: parseFloat(rawBid === '' ? '0' : rawBid) || 0,
+    min_ticks: parseFloat(rawTicks === '' ? '0' : rawTicks) || 0,
+    min_edge: parseFloat(rawEdge === '' ? '0' : rawEdge) || 0,
+    min_oi_btc: parseFloat(rawOiBtc === '' ? '0' : rawOiBtc) || 0,
+    min_oi_eth: parseFloat(rawOiEth === '' ? '0' : rawOiEth) || 0,
+    account: window.currentActiveAccount || 'sub',
+  };
+}
+
+function _renderAutoTradeToggleBtn(enabled, activeCount = null, maxConc = null) {
+  window.mmAutoTradeEnabled = !!enabled;
+  const btn = document.getElementById('btnAutoTradeToggle');
+  if (!btn) return;
+  if (enabled) {
+    const slotStr = (activeCount !== null && maxConc !== null) ? ` (${activeCount}/${maxConc})` : '';
+    btn.textContent = `🤖 Auto: ON${slotStr}`;
+    btn.style.background = 'rgba(16, 185, 129, 0.22)';
+    btn.style.borderColor = '#10b981';
+    btn.style.color = '#34d399';
+    btn.style.boxShadow = '0 0 12px rgba(16, 185, 129, 0.35)';
+  } else {
+    btn.textContent = '🤖 Auto: OFF';
+    btn.style.background = 'rgba(15, 23, 42, 0.8)';
+    btn.style.borderColor = 'rgba(148, 163, 184, 0.35)';
+    btn.style.color = '#94a3b8';
+    btn.style.boxShadow = 'none';
+  }
+}
+
+let _lastSyncedAutoFilterJson = '';
+async function syncAutoTradeFiltersIfEnabled() {
+  if (!window.mmAutoTradeEnabled) return;
+  const payload = _getCurrentMmFilterPayload();
+  const jsonStr = JSON.stringify(payload);
+  if (jsonStr === _lastSyncedAutoFilterJson) return;
+  _lastSyncedAutoFilterJson = jsonStr;
+  try {
+    await ApiService.toggleAutoTrade(payload);
+  } catch (e) { /* ignore */ }
+}
+window.syncAutoTradeFiltersIfEnabled = syncAutoTradeFiltersIfEnabled;
+
+let _autoTradePollTimer = null;
+async function pollAutoTradeStatus() {
+  try {
+    const res = await ApiService.getAutoTradeStatus();
+    if (res && res.success) {
+      _renderAutoTradeToggleBtn(res.enabled, res.active_count, res.max_concurrent);
+      window.mmAutoWaitingMap = res.waiting_map || {};
+      if (typeof updateStrikesTableActiveTradeStatus === 'function') {
+        updateStrikesTableActiveTradeStatus();
+      }
+      if (res.enabled && !_autoTradePollTimer) {
+        _autoTradePollTimer = setInterval(pollAutoTradeStatus, 2000);
+      } else if (!res.enabled && _autoTradePollTimer) {
+        clearInterval(_autoTradePollTimer);
+        _autoTradePollTimer = null;
+      }
+    }
+  } catch (e) { /* ignore transient poll errors */ }
+}
+window.pollAutoTradeStatus = pollAutoTradeStatus;
+
+async function toggleAutoTradeMode() {
+  const nextState = !window.mmAutoTradeEnabled;
+  const payload = { enabled: nextState, ..._getCurrentMmFilterPayload() };
+  _lastSyncedAutoFilterJson = JSON.stringify(_getCurrentMmFilterPayload());
+  try {
+    const res = await ApiService.toggleAutoTrade(payload);
+    if (res && res.success) {
+      _renderAutoTradeToggleBtn(res.enabled);
+      if (res.enabled) {
+        showToast('🤖 Auto Trade Mode ENABLED! Monitoring qualified strikes...', 'success');
+        pollAutoTradeStatus();
+      } else {
+        window.mmAutoWaitingMap = {};
+        showToast('🤖 Auto Trade Mode DISABLED.', 'normal');
+        if (_autoTradePollTimer) {
+          clearInterval(_autoTradePollTimer);
+          _autoTradePollTimer = null;
+        }
+        if (typeof updateStrikesTableActiveTradeStatus === 'function') {
+          updateStrikesTableActiveTradeStatus();
+        }
+      }
+    }
+  } catch (e) {
+    showToast(`Auto Trade toggle error: ${e.message}`, 'error');
+  }
+}
+window.toggleAutoTradeMode = toggleAutoTradeMode;
+
 /**
  * Saves User Profile (Traded Lot Sizes, Fixed Amount, Cost-to-Cost ticks) & Telegram settings to .env
  */
@@ -2729,6 +2876,13 @@ async function saveProfileSettingsFromModal() {
   const tickGuardEnabled = document.getElementById('profileTickGuardEnabled')?.checked !== false;
   const tickPauseTicks = Math.max(0, parseFloat(document.getElementById('profileTickPauseTicks')?.value ?? '4') || 0);
   const tickResumeTicks = Math.max(tickPauseTicks, parseFloat(document.getElementById('profileTickResumeTicks')?.value ?? '8') || tickPauseTicks);
+  const autoSizingMode = document.getElementById('profileAutoSizingMode')?.value || 'fixed_amount';
+  const autoFixedAmtInr = Math.max(1, parseFloat(document.getElementById('profileAutoFixedAmountInr')?.value || '100') || 100);
+  const autoLotBtc = Math.max(1, parseInt(document.getElementById('profileAutoLotSizeBtc')?.value || '50'));
+  const autoLotEth = Math.max(1, parseInt(document.getElementById('profileAutoLotSizeEth')?.value || '10'));
+  const autoWaitSec = Math.max(0, parseInt(document.getElementById('profileAutoWaitSec')?.value ?? '10'));
+  const autoMaxConc = Math.max(1, parseInt(document.getElementById('profileAutoMaxConcurrent')?.value || '5'));
+  const autoCooldownSec = Math.max(0, parseInt(document.getElementById('profileAutoCooldownSec')?.value ?? '60'));
 
   const token = document.getElementById('tgModalBotToken')?.value.trim();
   const chatId = document.getElementById('tgModalChatId')?.value.trim();
@@ -2752,6 +2906,13 @@ async function saveProfileSettingsFromModal() {
       tick_guard_enabled: tickGuardEnabled,
       tick_pause_ticks: tickPauseTicks,
       tick_resume_ticks: tickResumeTicks,
+      auto_sizing_mode: autoSizingMode,
+      auto_fixed_amount_inr: autoFixedAmtInr,
+      auto_lot_size_btc: autoLotBtc,
+      auto_lot_size_eth: autoLotEth,
+      auto_wait_seconds: autoWaitSec,
+      auto_max_concurrent: autoMaxConc,
+      auto_cooldown_seconds: autoCooldownSec,
       bot_token: token,
       chat_id: chatId,
       notify_secs: sec,

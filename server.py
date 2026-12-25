@@ -1437,6 +1437,39 @@ def _read_profile_sizing_from_env() -> dict:
     except (ValueError, TypeError):
         tick_resume_ticks = max(tick_pause_ticks, 8.0)
 
+    raw_auto_mode = str(os.getenv("MM_AUTO_SIZING_MODE", "fixed_amount")).strip("'\" \t\r\n").lower()
+    auto_sizing_mode = raw_auto_mode if raw_auto_mode in ("fixed_lot", "fixed_amount") else "fixed_amount"
+
+    try:
+        auto_fixed_amount_inr = max(1.0, float(str(os.getenv("MM_AUTO_FIXED_AMOUNT_INR", "100")).strip("'\" \t\r\n")))
+    except (ValueError, TypeError):
+        auto_fixed_amount_inr = 100.0
+
+    try:
+        auto_lot_size_btc = max(1, int(str(os.getenv("MM_AUTO_LOT_SIZE_BTC", str(lot_btc))).strip("'\" \t\r\n")))
+    except (ValueError, TypeError):
+        auto_lot_size_btc = lot_btc
+
+    try:
+        auto_lot_size_eth = max(1, int(str(os.getenv("MM_AUTO_LOT_SIZE_ETH", str(lot_eth))).strip("'\" \t\r\n")))
+    except (ValueError, TypeError):
+        auto_lot_size_eth = lot_eth
+
+    try:
+        auto_wait_seconds = max(0, int(str(os.getenv("MM_AUTO_WAIT_SECONDS", "10")).strip("'\" \t\r\n")))
+    except (ValueError, TypeError):
+        auto_wait_seconds = 10
+
+    try:
+        auto_max_concurrent = max(1, int(str(os.getenv("MM_AUTO_MAX_CONCURRENT", "5")).strip("'\" \t\r\n")))
+    except (ValueError, TypeError):
+        auto_max_concurrent = 5
+
+    try:
+        auto_cooldown_seconds = max(0, int(str(os.getenv("MM_AUTO_COOLDOWN_SECONDS", "60")).strip("'\" \t\r\n")))
+    except (ValueError, TypeError):
+        auto_cooldown_seconds = 60
+
     return {
         "lot_size_btc": lot_btc,
         "lot_size_eth": lot_eth,
@@ -1452,6 +1485,13 @@ def _read_profile_sizing_from_env() -> dict:
         "tick_guard_enabled": tick_guard_enabled,
         "tick_pause_ticks": tick_pause_ticks,
         "tick_resume_ticks": tick_resume_ticks,
+        "auto_sizing_mode": auto_sizing_mode,
+        "auto_fixed_amount_inr": auto_fixed_amount_inr,
+        "auto_lot_size_btc": auto_lot_size_btc,
+        "auto_lot_size_eth": auto_lot_size_eth,
+        "auto_wait_seconds": auto_wait_seconds,
+        "auto_max_concurrent": auto_max_concurrent,
+        "auto_cooldown_seconds": auto_cooldown_seconds,
     }
 
 
@@ -1502,6 +1542,13 @@ def update_profile_settings():
         tick_guard_enabled = data.get("tick_guard_enabled")
         tick_pause_ticks = data.get("tick_pause_ticks")
         tick_resume_ticks = data.get("tick_resume_ticks")
+        auto_sizing_mode = data.get("auto_sizing_mode")
+        auto_fixed_amount_inr = data.get("auto_fixed_amount_inr")
+        auto_lot_size_btc = data.get("auto_lot_size_btc")
+        auto_lot_size_eth = data.get("auto_lot_size_eth")
+        auto_wait_seconds = data.get("auto_wait_seconds")
+        auto_max_concurrent = data.get("auto_max_concurrent")
+        auto_cooldown_seconds = data.get("auto_cooldown_seconds")
         
         if lot_btc is not None:
             try:
@@ -1636,6 +1683,34 @@ def update_profile_settings():
                 os.environ["MM_TICK_RESUME_TICKS"] = str(val_tr)
             except (ValueError, TypeError):
                 pass
+
+        if auto_sizing_mode is not None:
+            am_clean = str(auto_sizing_mode).strip("'\" \t\r\n").lower()
+            if am_clean in ("fixed_lot", "fixed_amount"):
+                try:
+                    set_key(env_file, "MM_AUTO_SIZING_MODE", am_clean, quote_mode="never")
+                except TypeError:
+                    set_key(env_file, "MM_AUTO_SIZING_MODE", am_clean)
+                os.environ["MM_AUTO_SIZING_MODE"] = am_clean
+
+        for env_key, raw_val, is_float, min_val in [
+            ("MM_AUTO_FIXED_AMOUNT_INR", auto_fixed_amount_inr, True, 1.0),
+            ("MM_AUTO_LOT_SIZE_BTC", auto_lot_size_btc, False, 1),
+            ("MM_AUTO_LOT_SIZE_ETH", auto_lot_size_eth, False, 1),
+            ("MM_AUTO_WAIT_SECONDS", auto_wait_seconds, False, 0),
+            ("MM_AUTO_MAX_CONCURRENT", auto_max_concurrent, False, 1),
+            ("MM_AUTO_COOLDOWN_SECONDS", auto_cooldown_seconds, False, 0),
+        ]:
+            if raw_val is not None:
+                try:
+                    v = round(max(min_val, float(str(raw_val).strip("'\" \t\r\n"))), 2) if is_float else max(min_val, int(float(str(raw_val).strip("'\" \t\r\n"))))
+                    try:
+                        set_key(env_file, env_key, str(v), quote_mode="never")
+                    except TypeError:
+                        set_key(env_file, env_key, str(v))
+                    os.environ[env_key] = str(v)
+                except (ValueError, TypeError):
+                    pass
 
         # Update Telegram settings if provided
         tg_updated = save_telegram_config(
@@ -1861,6 +1936,274 @@ def get_active_market_making_trades():
     except Exception as e:
         print(f"[API ERROR /api/mm/trade/active] {e}", flush=True)
         return jsonify({"success": False, "error": str(e)}), 500
+
+
+# ==============================================================================
+# AUTO TRADE MODE ENGINE (Background Worker + Waiting Period Stability Timer)
+# ==============================================================================
+_AUTO_TRADE_LOCK = threading.Lock()
+_AUTO_TRADE_STATE = {
+    "enabled": False,
+    "filters": {
+        "underlying": "ALL",
+        "min_bid": 0.3,
+        "min_ticks": 5.0,
+        "min_edge": 50.0,
+        "min_oi_btc": 80.0,
+        "min_oi_eth": 800.0,
+        "account": "sub",
+    },
+    "qualified_since": {},   # symbol -> first_seen_ts
+    "cooldown_until": {},    # symbol -> cooldown_expiry_ts
+    "last_error": None,
+}
+
+
+def _auto_trade_worker():
+    """Background daemon that monitors qualified MM strikes, enforces waiting period, and auto-launches trades."""
+    import math
+    while True:
+        try:
+            with _AUTO_TRADE_LOCK:
+                enabled_now = _AUTO_TRADE_STATE["enabled"]
+                filters = dict(_AUTO_TRADE_STATE["filters"])
+            if not enabled_now:
+                time.sleep(1.0)
+                continue
+
+            prof = _read_profile_sizing_from_env()
+            wait_secs = int(prof.get("auto_wait_seconds", 10))
+            max_conc = int(prof.get("auto_max_concurrent", 5))
+            cooldown_secs = int(prof.get("auto_cooldown_seconds", 60))
+            auto_mode = prof.get("auto_sizing_mode", "fixed_amount")
+            auto_amt_inr = float(prof.get("auto_fixed_amount_inr", 100.0))
+            auto_btc_lots = int(prof.get("auto_lot_size_btc", 50))
+            auto_eth_lots = int(prof.get("auto_lot_size_eth", 10))
+            c2c_ticks = int(prof.get("cost_to_cost_ticks", 2))
+            usd_inr = max(1.0, float(_CACHED_USD_INR_RATE or 85.0))
+
+            underlying = str(filters.get("underlying", "ALL")).upper()
+            min_bid = float(filters.get("min_bid", 0.3) or 0.0)
+            min_ticks = float(filters.get("min_ticks", 5.0) or 0.0)
+            min_edge = float(filters.get("min_edge", 50.0) or 0.0)
+            min_oi_btc = float(filters.get("min_oi_btc", 80.0) or 0.0)
+            min_oi_eth = float(filters.get("min_oi_eth", 800.0) or 0.0)
+            acct = str(filters.get("account", "sub") or "sub").lower()
+
+            client = get_client(require_auth=False)
+            get_all_products(client)
+            get_cached_bulk_tickers(client=client, max_age_seconds=1.5)
+            qualified_list = []
+            if underlying == "ALL":
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    fut_btc = executor.submit(
+                        evaluate_mm_strikes,
+                        underlying="BTC", expiry=None,
+                        min_bid_price=min_bid, min_spread_ticks=min_ticks,
+                        min_net_edge_pct=min_edge, client=client,
+                        check_alerts=False, min_oi_value=min_oi_btc,
+                    )
+                    fut_eth = executor.submit(
+                        evaluate_mm_strikes,
+                        underlying="ETH", expiry=None,
+                        min_bid_price=min_bid, min_spread_ticks=min_ticks,
+                        min_net_edge_pct=min_edge, client=client,
+                        check_alerts=False, min_oi_value=min_oi_eth,
+                    )
+                    qualified_list.extend((fut_btc.result() or {}).get("qualified_strikes") or [])
+                    qualified_list.extend((fut_eth.result() or {}).get("qualified_strikes") or [])
+            elif underlying == "BTC":
+                res_btc = evaluate_mm_strikes(
+                    underlying="BTC", expiry=None,
+                    min_bid_price=min_bid, min_spread_ticks=min_ticks,
+                    min_net_edge_pct=min_edge, client=client,
+                    check_alerts=False, min_oi_value=min_oi_btc,
+                )
+                qualified_list.extend(res_btc.get("qualified_strikes") or [])
+            elif underlying == "ETH":
+                res_eth = evaluate_mm_strikes(
+                    underlying="ETH", expiry=None,
+                    min_bid_price=min_bid, min_spread_ticks=min_ticks,
+                    min_net_edge_pct=min_edge, client=client,
+                    check_alerts=False, min_oi_value=min_oi_eth,
+                )
+                qualified_list.extend(res_eth.get("qualified_strikes") or [])
+
+            now_ts = time.time()
+            active_trades = mm_engine.list_active() or []
+            running_trades = [
+                t for t in active_trades
+                if t.get("is_running") and t.get("state") not in ("COMPLETED_PROFIT", "COMPLETED_COST", "CANCELLED", "ERROR")
+            ]
+            active_syms = {str(t.get("symbol", "")).upper() for t in running_trades}
+
+            # Map currently qualified eligible strikes
+            qualified_map = {}
+            for item in qualified_list:
+                sym = str(item.get("symbol") or "").upper()
+                if not sym or item.get("oi_reduce_only_mode"):
+                    continue
+                qualified_map[sym] = item
+
+            ready_candidates = []
+            with _AUTO_TRADE_LOCK:
+                if not _AUTO_TRADE_STATE["enabled"]:
+                    continue
+                q_since = _AUTO_TRADE_STATE["qualified_since"]
+                cd_until = _AUTO_TRADE_STATE["cooldown_until"]
+
+                # Reset timer for strikes that dropped out of criteria
+                for old_sym in list(q_since.keys()):
+                    if old_sym not in qualified_map or old_sym in active_syms:
+                        q_since.pop(old_sym, None)
+
+                # Start/check timer for currently qualified strikes
+                for sym, item in qualified_map.items():
+                    if sym in active_syms:
+                        continue
+                    if cd_until.get(sym, 0.0) > now_ts:
+                        q_since.pop(sym, None)
+                        continue
+                    first_ts = q_since.setdefault(sym, now_ts)
+                    if (now_ts - first_ts) >= wait_secs:
+                        ready_candidates.append(item)
+
+            if not ready_candidates:
+                continue
+
+            free_slots = max(0, max_conc - len(running_trades))
+            if free_slots <= 0:
+                continue
+
+            # Highest Net Edge % first
+            ready_candidates.sort(key=lambda x: float(x.get("net_edge_pct") or 0.0), reverse=True)
+
+            for item in ready_candidates[:free_slots]:
+                sym = str(item.get("symbol") or "").upper()
+                is_eth = (item.get("underlying") == "ETH") or ("ETH" in sym)
+                tick = float(item.get("tick_size") or (0.01 if is_eth else 0.1))
+                bid_val = float(item.get("bid") or 0.0)
+                ask_val = float(item.get("ask") or 0.0)
+                if bid_val <= 0:
+                    continue
+
+                rec_buy = bid_val + tick if (ask_val > 0 and (bid_val + tick) < ask_val) else bid_val
+                rec_buy = round(round(rec_buy / tick) * tick, 4)
+                rec_sell = (ask_val - tick) if ask_val > 0 else (rec_buy + 1.0)
+                if rec_sell <= rec_buy:
+                    rec_sell = rec_buy + tick
+                rec_sell = round(round(rec_sell / tick) * tick, 4)
+
+                if auto_mode == "fixed_amount":
+                    contract_val = 0.01 if is_eth else 0.001
+                    budget_usd = auto_amt_inr / usd_inr
+                    lot_cost_usd = max(1e-9, rec_buy * contract_val)
+                    trade_size = max(1, int(math.floor(budget_usd / lot_cost_usd)))
+                else:
+                    trade_size = auto_eth_lots if is_eth else auto_btc_lots
+
+                try:
+                    mm_engine.start_trade(
+                        symbol=sym,
+                        size=trade_size,
+                        entry_price=rec_buy,
+                        target_exit_price=rec_sell,
+                        cost_to_cost_ticks=c2c_ticks,
+                        two_way_peg=True,
+                        min_spread_pct=0.60,
+                        account=acct,
+                        sizing_mode=auto_mode,
+                        fixed_amount_inr=auto_amt_inr,
+                        usd_to_inr_rate=usd_inr,
+                    )
+                    print(f"[AUTO TRADE] Launched {sym} ({trade_size} lots @ ${rec_buy}, mode={auto_mode}, wait={wait_secs}s)", flush=True)
+                    with _AUTO_TRADE_LOCK:
+                        _AUTO_TRADE_STATE["qualified_since"].pop(sym, None)
+                        _AUTO_TRADE_STATE["cooldown_until"][sym] = time.time() + cooldown_secs
+                        _AUTO_TRADE_STATE["last_error"] = None
+                except Exception as start_e:
+                    with _AUTO_TRADE_LOCK:
+                        _AUTO_TRADE_STATE["cooldown_until"][sym] = time.time() + 15.0
+                        _AUTO_TRADE_STATE["last_error"] = str(start_e)
+                    print(f"[AUTO TRADE NOTICE] Failed to launch {sym}: {start_e}", flush=True)
+        except Exception as loop_e:
+            with _AUTO_TRADE_LOCK:
+                _AUTO_TRADE_STATE["last_error"] = str(loop_e)
+            print(f"[AUTO TRADE LOOP ERROR] {loop_e}", flush=True)
+        time.sleep(1.0)
+
+
+@app.route("/api/mm/auto-trade/status", methods=["GET"])
+def get_auto_trade_status():
+    """Returns live Auto Trade status and per-strike waiting countdowns."""
+    prof = _read_profile_sizing_from_env()
+    wait_secs = int(prof.get("auto_wait_seconds", 10))
+    max_conc = int(prof.get("auto_max_concurrent", 5))
+    now_ts = time.time()
+    with _AUTO_TRADE_LOCK:
+        enabled = _AUTO_TRADE_STATE["enabled"]
+        filters = dict(_AUTO_TRADE_STATE["filters"])
+        waiting_map = {
+            sym: max(0, int(round(wait_secs - (now_ts - ts))))
+            for sym, ts in _AUTO_TRADE_STATE["qualified_since"].items()
+        } if enabled else {}
+        last_err = _AUTO_TRADE_STATE.get("last_error")
+
+    active_trades = mm_engine.list_active() or []
+    active_count = sum(
+        1 for t in active_trades
+        if t.get("is_running") and t.get("state") not in ("COMPLETED_PROFIT", "COMPLETED_COST", "CANCELLED", "ERROR")
+    )
+    return jsonify({
+        "success": True,
+        "enabled": enabled,
+        "filters": filters,
+        "waiting_map": waiting_map,
+        "wait_seconds": wait_secs,
+        "active_count": active_count,
+        "max_concurrent": max_conc,
+        "last_error": last_err,
+    })
+
+
+_AUTO_TRADE_THREAD_STARTED = False
+
+
+def _ensure_auto_trade_worker_started():
+    global _AUTO_TRADE_THREAD_STARTED
+    if _AUTO_TRADE_THREAD_STARTED:
+        return
+    with _AUTO_TRADE_LOCK:
+        if not _AUTO_TRADE_THREAD_STARTED:
+            _AUTO_TRADE_THREAD_STARTED = True
+            threading.Thread(target=_auto_trade_worker, daemon=True, name="MMAutoTradeWorker").start()
+
+
+@app.route("/api/mm/auto-trade/toggle", methods=["POST"])
+def toggle_auto_trade():
+    """Enables/disables Auto Trade Mode and/or syncs the active MM strike filters."""
+    _ensure_auto_trade_worker_started()
+    data = request.get_json() or {}
+    with _AUTO_TRADE_LOCK:
+        if "enabled" in data:
+            new_en = bool(data["enabled"])
+            _AUTO_TRADE_STATE["enabled"] = new_en
+            if not new_en:
+                _AUTO_TRADE_STATE["qualified_since"].clear()
+        f = _AUTO_TRADE_STATE["filters"]
+        if data.get("underlying") in ("ALL", "BTC", "ETH"):
+            f["underlying"] = data["underlying"]
+        for k in ("min_bid", "min_ticks", "min_edge", "min_oi_btc", "min_oi_eth"):
+            if k in data and data[k] is not None:
+                try:
+                    f[k] = float(data[k])
+                except (ValueError, TypeError):
+                    pass
+        if data.get("account"):
+            f["account"] = str(data["account"]).lower()
+        enabled = _AUTO_TRADE_STATE["enabled"]
+        filters = dict(f)
+    return jsonify({"success": True, "enabled": enabled, "filters": filters})
 
 
 @app.route("/api/mm/trade/upload-price", methods=["POST"])
@@ -3008,4 +3351,5 @@ if __name__ == "__main__":
             print(f"[STARTUP WARMUP NOTICE] {warm_e}", flush=True)
 
     threading.Thread(target=_warm_mm_caches, daemon=True, name="MMCacheWarmup").start()
+    threading.Thread(target=_auto_trade_worker, daemon=True, name="MMAutoTradeWorker").start()
     app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
