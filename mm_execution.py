@@ -830,6 +830,8 @@ class MMTradeCycle:
         cycle.current_ltp = float(data["current_ltp"]) if data.get("current_ltp") is not None else None
         cycle.realized_pnl = float(data.get("realized_pnl", 0.0))
         cycle.unrealized_pnl = float(data.get("unrealized_pnl", 0.0))
+        if isinstance(data.get("logs"), list):
+            cycle.logs = list(data["logs"])
         cycle.state = data.get("state", "INIT")
         cycle.status_message = data.get("status_message", "Recovered from persistence")
         cycle.created_at = data.get("created_at", cycle.created_at)

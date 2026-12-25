@@ -2237,9 +2237,10 @@ def collect_all_mm_logs(trade_filter: str = "ALL", search_query: str = "", limit
     except Exception:
         pass
 
-    # 2. logs/mm_trades.log (tail last 512KB when limit > 0 so huge production logs load in <30ms)
-    mm_tail_bytes = (512 * 1024) if limit > 0 else 0
-    mm_files = [BASE_DIR / "logs" / "mm_trades.log"] if limit > 0 else [BASE_DIR / "logs" / "mm_trades.log.1", BASE_DIR / "logs" / "mm_trades.log"]
+    # 2. logs/mm_trades.log (tail last 512KB for ALL view; read full log when inspecting a specific trade_id)
+    want_specific_trade = bool(trade_filter and trade_filter.upper() != "ALL")
+    mm_tail_bytes = 0 if (limit <= 0 or want_specific_trade) else (512 * 1024)
+    mm_files = [BASE_DIR / "logs" / "mm_trades.log"] if (limit > 0 and not want_specific_trade) else [BASE_DIR / "logs" / "mm_trades.log.1", BASE_DIR / "logs" / "mm_trades.log"]
     for mm_f in mm_files:
         if mm_f.exists():
             try:
