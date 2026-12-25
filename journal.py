@@ -8,12 +8,13 @@ import io
 import json
 import os
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 JOURNAL_FILE = BASE_DIR / "trading_journal.json"
 _JOURNAL_LOCK = threading.RLock()
+_IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def _parse_iso_ts(val) -> float:
@@ -23,6 +24,16 @@ def _parse_iso_ts(val) -> float:
         return datetime.fromisoformat(str(val).replace("Z", "+00:00")).timestamp()
     except Exception:
         return 0.0
+
+
+def _entry_ist_date(e: dict) -> str:
+    """Returns the entry's closed/created date in IST (UTC+05:30) as YYYY-MM-DD."""
+    ts = float(e.get("closed_ts") or e.get("created_ts") or 0.0)
+    if ts <= 0:
+        ts = _parse_iso_ts(e.get("closed_at") or e.get("created_at") or "")
+    if ts > 0:
+        return datetime.fromtimestamp(ts, tz=_IST).strftime("%Y-%m-%d")
+    return str(e.get("closed_at") or e.get("created_at") or "")[:10]
 
 
 def _infer_underlying(symbol: str) -> str:
@@ -210,7 +221,7 @@ def get_journal(
             continue
         if o_filter != "ALL" and e.get("outcome") != o_filter:
             continue
-        closed_date = str(e.get("closed_at") or e.get("created_at") or "")[:10]
+        closed_date = _entry_ist_date(e)
         if date_from and closed_date and closed_date < date_from:
             continue
         if date_to and closed_date and closed_date > date_to:
