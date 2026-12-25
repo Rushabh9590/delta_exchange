@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/static/css/positions.css?v=3.6.0" />
   <link rel="stylesheet" href="/static/css/multileg.css?v=2.9.0" />
   <link rel="stylesheet" href="/static/css/optionchain.css?v=3.7.0" />
-  <link rel="stylesheet" href="/static/css/mm_strikes.css?v=4.2.0" />
+  <link rel="stylesheet" href="/static/css/mm_strikes.css?v=4.2.1" />
   <link rel="stylesheet" href="/static/css/option_order_modal.css?v=3.7.0" />
 </head>
 
@@ -1040,6 +1040,11 @@
               <button type="button" class="mm-btn-autopeg" onclick="openLiveLogsModal()"
                 title="View live execution & system logs" style="padding: 4px 10px; font-size: 0.75rem;">
                 📋 Live Logs
+              </button>
+              <button type="button" class="mm-btn-stop-buy" onclick="stopBuyingAllActiveTrades()"
+                title="Cancel all open BUY orders across active cycles; continue selling held inventory"
+                style="padding: 4px 10px; font-size: 0.75rem;">
+                ⏸️ Stop Buying All
               </button>
               <button type="button" class="mm-btn-stop-all" onclick="cancelAllActiveTrades()"
                 title="Emergency Stop: Cancels all open limit orders and immediately closes all open positions at MARKET">
@@ -2168,7 +2173,7 @@
   <script src="/static/js/multileg.js?v=3.4.1"></script>
   <script src="/static/js/option_order_modal.js?v=3.7.0"></script>
   <script src="/static/js/optionchain.js?v=3.7.1"></script>
-  <script src="/static/js/mm_strikes.js?v=4.7.3"></script>
+  <script src="/static/js/mm_strikes.js?v=4.7.5"></script>
   <script src="/static/js/journal.js?v=1.0.2"></script>
   <script src="/static/js/app.js?v=4.5.8"></script>
 </body>

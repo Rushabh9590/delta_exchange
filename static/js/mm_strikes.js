@@ -1843,14 +1843,26 @@ function renderActiveMmTrades(trades) {
       const sPlaced = t.sell_placed_qty || (bFill - sFill);
       const bPrice = t.buy_limit_price ? `$${t.buy_limit_price.toFixed(2)}` : '--';
       const sPrice = t.sell_limit_price ? `$${t.sell_limit_price.toFixed(2)}` : '--';
-      stateBadge = `<span class="mm-trade-badge dual" title="Dual-Sided: Resting Buy pegging bid while Sell exit floats at ask">⚡ DUAL: BUY ${bFill}/${tot} @ ${bPrice} | SELL ${sPlaced} Lots @ ${sPrice}</span>`;
-      cardClass += ' dual-active';
+      if (t.buy_peg_status === 'PAUSED_LOW_EDGE' || t.buy_peg_status === 'PAUSED_LOW_TICKS') {
+        const reason = t.buy_peg_status === 'PAUSED_LOW_TICKS' ? 'LOW TICKS' : 'LOW EDGE';
+        stateBadge = `<span class="mm-trade-badge paused" title="BUY paused by ${reason} guard while SELL exit remains active">⏸️ BUY PAUSED (${reason}) | SELL ${sPlaced} Lots @ ${sPrice}</span>`;
+        cardClass += ' paused-guard';
+      } else {
+        stateBadge = `<span class="mm-trade-badge dual" title="Dual-Sided: Resting Buy pegging bid while Sell exit floats at ask">⚡ DUAL: BUY ${bFill}/${tot} @ ${bPrice} | SELL ${sPlaced} Lots @ ${sPrice}</span>`;
+        cardClass += ' dual-active';
+      }
     } else if (t.state === 'BUY_PARTIAL') {
       const tot = t.total_size || t.size || 1;
       const filled = t.buy_filled_qty || 0;
       stateBadge = `<span class="mm-trade-badge buying">⚡ PARTIAL BUY: ${filled}/${tot} Lots Filled @ $${t.buy_fill_price || t.buy_limit_price || '--'}</span>`;
     } else if (t.state === 'BUY_OPEN' || t.state === 'PLACING_BUY') {
-      if (t.buy_peg_status === 'GUARD_SPREAD_COLLAPSED') {
+      if (t.buy_peg_status === 'PAUSED_LOW_EDGE') {
+        stateBadge = `<span class="mm-trade-badge paused" title="Edge % Guard: BUY order paused until live Edge % recovers.">⏸️ PAUSED (LOW EDGE)</span>`;
+        cardClass += ' paused-guard';
+      } else if (t.buy_peg_status === 'PAUSED_LOW_TICKS') {
+        stateBadge = `<span class="mm-trade-badge paused" title="Spread Ticks Guard: BUY order paused until live Spread Ticks widen.">⏸️ PAUSED (LOW TICKS)</span>`;
+        cardClass += ' paused-guard';
+      } else if (t.buy_peg_status === 'GUARD_SPREAD_COLLAPSED') {
         stateBadge = `<span class="mm-trade-badge" style="background: rgba(245, 158, 11, 0.25); color: #f59e0b; border: 1px solid #f59e0b;" title="Minimum Spread Guard: Remaining spread is too narrow. Chasing blocked to protect capital.">🛡️ SPREAD GUARD: HOLDING @ $${t.buy_limit_price || '--'}</span>`;
       } else if (t.buy_peg_status === 'GUARD_MAX_ENTRY_REACHED') {
         stateBadge = `<span class="mm-trade-badge" style="background: rgba(56, 189, 248, 0.25); color: #38bdf8; border: 1px solid #38bdf8;" title="Max Entry Ceiling Guard: Capped at safe entry limit.">🛡️ CHASE CAP: $${t.buy_limit_price || '--'}</span>`;
@@ -2474,6 +2486,32 @@ async function cancelAllActiveTrades() {
   }
 }
 window.cancelAllActiveTrades = cancelAllActiveTrades;
+
+/**
+ * Cancels all pending BUY orders across all active MM cycles while keeping held SELL exits running
+ */
+async function stopBuyingAllActiveTrades() {
+  const candidates = (mmActiveTradesCache || []).filter(t =>
+    t && t.is_running &&
+    !['COMPLETED_PROFIT', 'COMPLETED_COST', 'CANCELLED', 'ERROR'].includes(t.state) &&
+    (t.buy_unfilled_qty == null || t.buy_unfilled_qty > 0)
+  );
+  if (candidates.length === 0) {
+    showToast('No active cycles with open BUY orders.', 'normal');
+    return;
+  }
+  if (!confirm(`⏸️ Stop Buying on ALL ${candidates.length} active MM cycle(s)?\n\nThis will cancel all pending BUY orders. Any held inventory will CONTINUE to be sold via SELL exit orders.`)) return;
+
+  try {
+    const results = await Promise.allSettled(candidates.map(t => ApiService.stopMMBuying(t.trade_id)));
+    const okCount = results.filter(r => r.status === 'fulfilled' && r.value && r.value.success).length;
+    showToast(`⏸️ Stopped buying on ${okCount}/${candidates.length} cycle(s). SELL exits remain active.`, okCount > 0 ? 'success' : 'error');
+    await pollActiveMmTrades();
+  } catch (e) {
+    showToast(`Error: ${e.message}`, 'error');
+  }
+}
+window.stopBuyingAllActiveTrades = stopBuyingAllActiveTrades;
 
 /**
  * Updates the Drawer Status Badge and Modal Status Indicator
