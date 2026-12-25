@@ -447,38 +447,6 @@ const ApiService = {
     return await res.json();
   },
 
-  async getJournal(params = {}) {
-    const q = new URLSearchParams();
-    if (params.underlying) q.set('underlying', params.underlying);
-    if (params.account) q.set('account', params.account);
-    if (params.outcome) q.set('outcome', params.outcome);
-    if (params.from) q.set('from', params.from);
-    if (params.to) q.set('to', params.to);
-    if (params.search) q.set('search', params.search);
-    const res = await fetch(`/api/journal?${q.toString()}`);
-    return await res.json();
-  },
-
-  async saveJournalNote(tradeId, tag, notes) {
-    const res = await fetch('/api/journal/note', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ trade_id: tradeId, tag, notes })
-    });
-    return await res.json();
-  },
-
-  getJournalExportUrl(params = {}) {
-    const q = new URLSearchParams();
-    if (params.underlying) q.set('underlying', params.underlying);
-    if (params.account) q.set('account', params.account);
-    if (params.outcome) q.set('outcome', params.outcome);
-    if (params.from) q.set('from', params.from);
-    if (params.to) q.set('to', params.to);
-    if (params.search) q.set('search', params.search);
-    return `/api/journal/export?${q.toString()}`;
-  },
-
   /**
    * Adds extra BUY lots to an active MM trade to average down cost & update SELL exit
    */

@@ -22,7 +22,7 @@ let activeNavTab = 'positions';
 let lastSpotPrice = 0;
 let serverTimeOffset = 0;
 
-var VALID_APP_TABS = ['positions', 'studio', 'chain', 'mm', 'journal', 'settings'];
+var VALID_APP_TABS = ['positions', 'studio', 'chain', 'mm', 'settings'];
 
 /**
  * Gets the active tab to restore on page reload from URL hash or localStorage
@@ -134,7 +134,6 @@ function switchNavTab(tabName, updateUrl = true) {
   document.getElementById('tabNavStudio')?.classList.toggle('active', tabName === 'studio');
   document.getElementById('tabNavChain')?.classList.toggle('active', tabName === 'chain');
   document.getElementById('tabNavMM')?.classList.toggle('active', tabName === 'mm');
-  document.getElementById('tabNavJournal')?.classList.toggle('active', tabName === 'journal');
   document.getElementById('tabNavSettings')?.classList.toggle('active', tabName === 'settings');
 
   // Sidebar drawer menu items
@@ -142,7 +141,6 @@ function switchNavTab(tabName, updateUrl = true) {
   document.getElementById('drawerNavStudio')?.classList.toggle('active', tabName === 'studio');
   document.getElementById('drawerNavChain')?.classList.toggle('active', tabName === 'chain');
   document.getElementById('drawerNavMM')?.classList.toggle('active', tabName === 'mm');
-  document.getElementById('drawerNavJournal')?.classList.toggle('active', tabName === 'journal');
   document.getElementById('drawerNavSettings')?.classList.toggle('active', tabName === 'settings');
 
   // Content views
@@ -150,15 +148,12 @@ function switchNavTab(tabName, updateUrl = true) {
   document.getElementById('viewStudio')?.classList.toggle('active', tabName === 'studio');
   document.getElementById('viewOptionChain')?.classList.toggle('active', tabName === 'chain');
   document.getElementById('viewMmStrikes')?.classList.toggle('active', tabName === 'mm');
-  document.getElementById('viewJournal')?.classList.toggle('active', tabName === 'journal');
   document.getElementById('viewSettings')?.classList.toggle('active', tabName === 'settings');
 
   if (tabName === 'settings') {
     if (typeof loadProfileSettingsForView === 'function') {
       loadProfileSettingsForView();
     }
-  } else if (tabName === 'journal' && typeof loadTradingJournal === 'function') {
-    loadTradingJournal();
   } else if (tabName === 'chain' && typeof loadOptionChain === 'function') {
     const curAsset = (typeof ocCurrentUnderlying !== 'undefined' && ocCurrentUnderlying) ? ocCurrentUnderlying : (localStorage.getItem('delta_oc_underlying') || 'BTC');
     const curExp = (typeof ocSelectedExpiry !== 'undefined') ? ocSelectedExpiry : '';
