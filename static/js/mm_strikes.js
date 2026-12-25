@@ -133,6 +133,12 @@ async function initMarketMakingModule() {
         if (chkEg) chkEg.checked = profRes.edge_guard_enabled !== false;
         if (inpEp && profRes.edge_pause_pct !== undefined) inpEp.value = profRes.edge_pause_pct;
         if (inpEr && profRes.edge_resume_pct !== undefined) inpEr.value = profRes.edge_resume_pct;
+        const chkTg = document.getElementById('profileTickGuardEnabled');
+        const inpTp = document.getElementById('profileTickPauseTicks');
+        const inpTr = document.getElementById('profileTickResumeTicks');
+        if (chkTg) chkTg.checked = profRes.tick_guard_enabled !== false;
+        if (inpTp && profRes.tick_pause_ticks !== undefined) inpTp.value = profRes.tick_pause_ticks;
+        if (inpTr && profRes.tick_resume_ticks !== undefined) inpTr.value = profRes.tick_resume_ticks;
         if (typeof onProfileSizingModeChange === 'function') onProfileSizingModeChange();
 
         if (typeof renderMmTableRows === 'function') {
@@ -2599,6 +2605,12 @@ async function loadProfileSettingsForView() {
       if (chkEg) chkEg.checked = res.edge_guard_enabled !== false;
       if (inpEp && res.edge_pause_pct !== undefined) inpEp.value = res.edge_pause_pct;
       if (inpEr && res.edge_resume_pct !== undefined) inpEr.value = res.edge_resume_pct;
+      const chkTg = document.getElementById('profileTickGuardEnabled');
+      const inpTp = document.getElementById('profileTickPauseTicks');
+      const inpTr = document.getElementById('profileTickResumeTicks');
+      if (chkTg) chkTg.checked = res.tick_guard_enabled !== false;
+      if (inpTp && res.tick_pause_ticks !== undefined) inpTp.value = res.tick_pause_ticks;
+      if (inpTr && res.tick_resume_ticks !== undefined) inpTr.value = res.tick_resume_ticks;
       onProfileSizingModeChange();
 
       const cfg = res.telegram || {};
@@ -2676,6 +2688,9 @@ async function saveProfileSettingsFromModal() {
   const edgeGuardEnabled = document.getElementById('profileEdgeGuardEnabled')?.checked !== false;
   const edgePausePct = Math.max(0, parseFloat(document.getElementById('profileEdgePausePct')?.value ?? '20') || 0);
   const edgeResumePct = Math.max(edgePausePct, parseFloat(document.getElementById('profileEdgeResumePct')?.value ?? '50') || edgePausePct);
+  const tickGuardEnabled = document.getElementById('profileTickGuardEnabled')?.checked !== false;
+  const tickPauseTicks = Math.max(0, parseFloat(document.getElementById('profileTickPauseTicks')?.value ?? '4') || 0);
+  const tickResumeTicks = Math.max(tickPauseTicks, parseFloat(document.getElementById('profileTickResumeTicks')?.value ?? '8') || tickPauseTicks);
 
   const token = document.getElementById('tgModalBotToken')?.value.trim();
   const chatId = document.getElementById('tgModalChatId')?.value.trim();
@@ -2696,6 +2711,9 @@ async function saveProfileSettingsFromModal() {
       edge_guard_enabled: edgeGuardEnabled,
       edge_pause_pct: edgePausePct,
       edge_resume_pct: edgeResumePct,
+      tick_guard_enabled: tickGuardEnabled,
+      tick_pause_ticks: tickPauseTicks,
+      tick_resume_ticks: tickResumeTicks,
       bot_token: token,
       chat_id: chatId,
       notify_secs: sec,

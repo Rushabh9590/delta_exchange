@@ -1422,6 +1422,21 @@ def _read_profile_sizing_from_env() -> dict:
     except (ValueError, TypeError):
         edge_resume_pct = max(edge_pause_pct, 50.0)
 
+    raw_tg_en = str(os.getenv("MM_TICK_GUARD_ENABLED", "true")).strip("'\" \t\r\n").lower()
+    tick_guard_enabled = raw_tg_en in ("true", "1", "yes", "on")
+
+    try:
+        raw_tg_pause = str(os.getenv("MM_TICK_PAUSE_TICKS", "4.0")).strip("'\" \t\r\n")
+        tick_pause_ticks = max(0.0, float(raw_tg_pause))
+    except (ValueError, TypeError):
+        tick_pause_ticks = 4.0
+
+    try:
+        raw_tg_resume = str(os.getenv("MM_TICK_RESUME_TICKS", "8.0")).strip("'\" \t\r\n")
+        tick_resume_ticks = max(tick_pause_ticks, float(raw_tg_resume))
+    except (ValueError, TypeError):
+        tick_resume_ticks = max(tick_pause_ticks, 8.0)
+
     return {
         "lot_size_btc": lot_btc,
         "lot_size_eth": lot_eth,
@@ -1434,6 +1449,9 @@ def _read_profile_sizing_from_env() -> dict:
         "edge_guard_enabled": edge_guard_enabled,
         "edge_pause_pct": edge_pause_pct,
         "edge_resume_pct": edge_resume_pct,
+        "tick_guard_enabled": tick_guard_enabled,
+        "tick_pause_ticks": tick_pause_ticks,
+        "tick_resume_ticks": tick_resume_ticks,
     }
 
 
@@ -1481,6 +1499,9 @@ def update_profile_settings():
         edge_guard_enabled = data.get("edge_guard_enabled")
         edge_pause_pct = data.get("edge_pause_pct")
         edge_resume_pct = data.get("edge_resume_pct")
+        tick_guard_enabled = data.get("tick_guard_enabled")
+        tick_pause_ticks = data.get("tick_pause_ticks")
+        tick_resume_ticks = data.get("tick_resume_ticks")
         
         if lot_btc is not None:
             try:
@@ -1582,6 +1603,37 @@ def update_profile_settings():
                 except TypeError:
                     set_key(env_file, "MM_EDGE_RESUME_PCT", str(val_er))
                 os.environ["MM_EDGE_RESUME_PCT"] = str(val_er)
+            except (ValueError, TypeError):
+                pass
+
+        if tick_guard_enabled is not None:
+            tg_str = "true" if str(tick_guard_enabled).strip().lower() in ("true", "1", "yes", "on") else "false"
+            try:
+                set_key(env_file, "MM_TICK_GUARD_ENABLED", tg_str, quote_mode="never")
+            except TypeError:
+                set_key(env_file, "MM_TICK_GUARD_ENABLED", tg_str)
+            os.environ["MM_TICK_GUARD_ENABLED"] = tg_str
+
+        if tick_pause_ticks is not None:
+            try:
+                val_tp = round(max(0.0, float(str(tick_pause_ticks).strip("'\" \t\r\n"))), 2)
+                try:
+                    set_key(env_file, "MM_TICK_PAUSE_TICKS", str(val_tp), quote_mode="never")
+                except TypeError:
+                    set_key(env_file, "MM_TICK_PAUSE_TICKS", str(val_tp))
+                os.environ["MM_TICK_PAUSE_TICKS"] = str(val_tp)
+            except (ValueError, TypeError):
+                pass
+
+        if tick_resume_ticks is not None:
+            try:
+                cur_tp = float(os.getenv("MM_TICK_PAUSE_TICKS", "4.0") or 4.0)
+                val_tr = round(max(cur_tp, float(str(tick_resume_ticks).strip("'\" \t\r\n"))), 2)
+                try:
+                    set_key(env_file, "MM_TICK_RESUME_TICKS", str(val_tr), quote_mode="never")
+                except TypeError:
+                    set_key(env_file, "MM_TICK_RESUME_TICKS", str(val_tr))
+                os.environ["MM_TICK_RESUME_TICKS"] = str(val_tr)
             except (ValueError, TypeError):
                 pass
 

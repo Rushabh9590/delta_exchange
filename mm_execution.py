@@ -2964,6 +2964,18 @@ class MMTradeCycle:
             resume_pct = max(pause_pct, 50.0)
         return enabled, pause_pct, resume_pct
 
+    def _get_tick_guard_config(self) -> tuple[bool, float, float]:
+        enabled = str(os.getenv("MM_TICK_GUARD_ENABLED", "true")).strip("'\" \t\r\n").lower() in ("true", "1", "yes", "on")
+        try:
+            pause_ticks = max(0.0, float(os.getenv("MM_TICK_PAUSE_TICKS", "4.0") or 4.0))
+        except (TypeError, ValueError):
+            pause_ticks = 4.0
+        try:
+            resume_ticks = max(pause_ticks, float(os.getenv("MM_TICK_RESUME_TICKS", "8.0") or 8.0))
+        except (TypeError, ValueError):
+            resume_ticks = max(pause_ticks, 8.0)
+        return enabled, pause_ticks, resume_ticks
+
     def _compute_live_edge_pct(self, comp_bid: float | None, comp_ask: float | None) -> float | None:
         if not comp_bid or not comp_ask or comp_bid <= 0 or comp_ask <= comp_bid:
             return None
@@ -2974,32 +2986,62 @@ class MMTradeCycle:
         net_edge = (comp_ask - comp_bid) - (c2c_ticks * self.tick_size)
         return (net_edge / mid) * 100.0
 
-    def _pause_buy_for_low_edge(self, now: float, edge_pct: float, pause_pct: float, comp_bid: float, comp_ask: float):
-        """Cancels open BUY order and pauses BUY quoting until live Edge % recovers to resume_pct."""
+    def _compute_live_spread_ticks(self, comp_bid: float | None, comp_ask: float | None) -> float | None:
+        if not comp_bid or not comp_ask or comp_bid <= 0 or comp_ask <= comp_bid:
+            return None
+        if not self.tick_size or self.tick_size <= 0:
+            return None
+        return (comp_ask - comp_bid) / self.tick_size
+
+    def _cancel_buy_and_pause(self, now: float, log_tag: str, log_msg: str, status_msg: str, peg_status: str):
+        """Shared helper to cancel open BUY order and pause BUY quoting until guards recover."""
         self._buy_paused_low_edge = True
         self._last_edge_guard_action_ts = now
-        self.buy_peg_status = "PAUSED_LOW_EDGE"
-        self.log(
-            f"[EDGE GUARD PAUSE] Live Edge dropped to {edge_pct:.1f}% (< {pause_pct:.1f}% Pause threshold | "
-            f"Bid={comp_bid}, Ask={comp_ask}). Cancelling BUY order and waiting for Edge >= resume threshold..."
-        )
+        self.buy_peg_status = peg_status
+        self.log(log_msg)
         old_buy_id = self.buy_order_id
         if old_buy_id:
             try:
                 self.client.cancel_order(product_id=self.product_id, order_id=int(old_buy_id))
             except Exception as e:
-                self.log(f"[EDGE GUARD PAUSE] Notice cancelling BUY order {old_buy_id}: {e}")
+                self.log(f"[{log_tag}] Notice cancelling BUY order {old_buy_id}: {e}")
             if self.private_ws:
                 try:
                     self.private_ws.remove_order_listener(old_buy_id, self._on_buy_order_update)
                 except Exception:
                     pass
             self.buy_order_id = None
-        self.status_message = f"BUY paused (Edge {edge_pct:.1f}% < {pause_pct:.0f}%). Waiting to resume."
+        self.status_message = status_msg
         self._persist_state()
 
+    def _pause_buy_for_low_edge(self, now: float, edge_pct: float, pause_pct: float, comp_bid: float, comp_ask: float):
+        """Cancels open BUY order and pauses BUY quoting until live Edge % recovers to resume_pct."""
+        self._cancel_buy_and_pause(
+            now=now,
+            log_tag="EDGE GUARD PAUSE",
+            log_msg=(
+                f"[EDGE GUARD PAUSE] Live Edge dropped to {edge_pct:.1f}% (< {pause_pct:.1f}% Pause threshold | "
+                f"Bid={comp_bid}, Ask={comp_ask}). Cancelling BUY order and waiting for Edge >= resume threshold..."
+            ),
+            status_msg=f"BUY paused (Edge {edge_pct:.1f}% < {pause_pct:.0f}%). Waiting to resume.",
+            peg_status="PAUSED_LOW_EDGE",
+        )
+
+    def _pause_buy_for_low_ticks(self, now: float, spread_ticks: float, pause_ticks: float, comp_bid: float, comp_ask: float):
+        """Cancels open BUY order and pauses BUY quoting until live Spread Ticks recover to resume_ticks."""
+        self._cancel_buy_and_pause(
+            now=now,
+            log_tag="TICK GUARD PAUSE",
+            log_msg=(
+                f"[TICK GUARD PAUSE] Live Spread dropped to {spread_ticks:.1f} ticks (< {pause_ticks:.1f} Pause threshold | "
+                f"Bid={comp_bid}, Ask={comp_ask}). Cancelling BUY order and waiting for Spread >= resume threshold..."
+            ),
+            status_msg=f"BUY paused (Spread {spread_ticks:.1f}t < {pause_ticks:.1f}t). Waiting to resume.",
+            peg_status="PAUSED_LOW_TICKS",
+        )
+
     def _maybe_resume_buy_from_edge_guard(self, now: float):
-        """Checks live quotes while BUY is paused for low edge and re-places BUY once Edge >= resume_pct."""
+        """Checks live quotes while BUY is paused and re-places BUY once all enabled guards (Edge % & Spread Ticks) recover."""
         if not getattr(self, "_buy_paused_low_edge", False) or self.stop_requested:
             return
         if (now - getattr(self, "_last_edge_guard_action_ts", 0.0)) < 2.0:
@@ -3011,11 +3053,16 @@ class MMTradeCycle:
         self.competitor_bid = comp_bid
         self.competitor_ask = comp_ask
 
-        enabled, _, resume_pct = self._get_edge_guard_config()
+        edge_enabled, _, edge_resume_pct = self._get_edge_guard_config()
+        tick_enabled, _, tick_resume_ticks = self._get_tick_guard_config()
         live_edge = self._compute_live_edge_pct(comp_bid, comp_ask)
+        live_ticks = self._compute_live_spread_ticks(comp_bid, comp_ask)
 
-        if enabled:
-            if live_edge is None or live_edge < resume_pct:
+        if edge_enabled:
+            if live_edge is None or live_edge < edge_resume_pct:
+                return
+        if tick_enabled:
+            if live_ticks is None or live_ticks < tick_resume_ticks:
                 return
 
         if not comp_bid or comp_bid <= 0:
@@ -3073,8 +3120,10 @@ class MMTradeCycle:
                     except Exception:
                         pass
                 edge_str = f"{live_edge:.1f}%" if live_edge is not None else "N/A"
+                ticks_str = f"{live_ticks:.1f}t" if live_ticks is not None else "N/A"
                 self.log(
-                    f"[EDGE GUARD RESUME] Edge recovered to {edge_str} (>= {resume_pct:.1f}%). "
+                    f"[GUARD RESUME] Quote guards recovered (Edge={edge_str} >= {edge_resume_pct:.1f}%, "
+                    f"Spread={ticks_str} >= {tick_resume_ticks:.1f}t). "
                     f"Placed fresh BUY {place_qty} lots @ ${ideal_buy} (Order #{self.buy_order_id})."
                 )
                 self._persist_state()
@@ -3106,11 +3155,18 @@ class MMTradeCycle:
 
         is_manual_buy = getattr(self, "manual_buy_override", False) and getattr(self, "manual_buy_price", None) is not None
         edge_guard_en, edge_pause_pct, _ = self._get_edge_guard_config()
-        if edge_guard_en and not is_manual_buy and comp_bid and comp_ask and comp_ask > comp_bid:
-            live_edge_pct = self._compute_live_edge_pct(comp_bid, comp_ask)
-            if live_edge_pct is not None and live_edge_pct < edge_pause_pct and (now - getattr(self, "_last_edge_guard_action_ts", 0.0)) >= 2.0:
-                self._pause_buy_for_low_edge(now, live_edge_pct, edge_pause_pct, comp_bid, comp_ask)
-                return
+        tick_guard_en, tick_pause_ticks, _ = self._get_tick_guard_config()
+        if not is_manual_buy and comp_bid and comp_ask and comp_ask > comp_bid and (now - getattr(self, "_last_edge_guard_action_ts", 0.0)) >= 2.0:
+            if edge_guard_en:
+                live_edge_pct = self._compute_live_edge_pct(comp_bid, comp_ask)
+                if live_edge_pct is not None and live_edge_pct < edge_pause_pct:
+                    self._pause_buy_for_low_edge(now, live_edge_pct, edge_pause_pct, comp_bid, comp_ask)
+                    return
+            if tick_guard_en:
+                live_spread_ticks = self._compute_live_spread_ticks(comp_bid, comp_ask)
+                if live_spread_ticks is not None and live_spread_ticks < tick_pause_ticks:
+                    self._pause_buy_for_low_ticks(now, live_spread_ticks, tick_pause_ticks, comp_bid, comp_ask)
+                    return
 
         mark_buy_cap, spot_guard_active, spot_trigger_msg = self._evaluate_buy_guards(now)
         if spot_trigger_msg:
