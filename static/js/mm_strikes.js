@@ -3260,19 +3260,18 @@ function formatTradeDropdownLabel(item) {
   let badge = "";
   if (isActive) {
     badge = "⚡ LIVE";
-  } else if (state === "CANCELLED" || state.includes("CANCEL")) {
-    badge = pnl < -0.0001 ? `🔴 [CANCEL -$${Math.abs(pnl).toFixed(4).replace(/0+$/, "")}]` : "🔴 [CANCEL]";
+  } else if (pnl < -0.00001) {
+    const lossStr = Math.abs(pnl).toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+    badge = `🔴 [LOSS -$${lossStr}]`;
   } else if (pnl > 0.00001 || state === "COMPLETED_PROFIT") {
     const pnlStr = pnl > 0 ? `+$${pnl.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")}` : "PROFIT";
     badge = `🟢 [${pnlStr}]`;
   } else if (state === "COMPLETED_COST" || (Math.abs(pnl) < 1e-6 && state.includes("COST"))) {
     badge = "⚪ [C2C]";
   } else if (state === "CANCELLED" || state.includes("CANCEL")) {
-    badge = pnl < -0.0001 ? `🔴 [CANCEL -$${Math.abs(pnl).toFixed(4).replace(/0+$/, "")}]` : "🔴 [CANCEL]";
+    badge = "🔴 [CANCEL]";
   } else if (state.includes("STOP") || state.includes("EXIT")) {
     badge = "⚠️ [STOPPED]";
-  } else if (pnl < -0.00001) {
-    badge = `🔴 [-$${Math.abs(pnl).toFixed(4).replace(/0+$/, "")}]`;
   } else {
     badge = "⚪ [HIST]";
   }
