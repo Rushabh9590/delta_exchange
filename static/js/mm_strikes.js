@@ -1853,6 +1853,10 @@ function renderActiveMmTrades(trades) {
     let stateBadge = '';
     let cardClass = 'mm-trade-card';
 
+    const pausedCountdownStr = (window.mmPausedCountdownMap && window.mmPausedCountdownMap[t.trade_id] !== undefined)
+      ? ` • ⏳ ${window.mmPausedCountdownMap[t.trade_id]}s`
+      : '';
+
     if (t.state === 'DUAL_ACTIVE') {
       const tot = t.total_size || t.size || 1;
       const bFill = t.buy_filled_qty || 0;
@@ -1862,7 +1866,7 @@ function renderActiveMmTrades(trades) {
       const sPrice = t.sell_limit_price ? `$${t.sell_limit_price.toFixed(2)}` : '--';
       if (t.buy_peg_status === 'PAUSED_LOW_EDGE' || t.buy_peg_status === 'PAUSED_LOW_TICKS') {
         const reason = t.buy_peg_status === 'PAUSED_LOW_TICKS' ? 'LOW TICKS' : 'LOW EDGE';
-        stateBadge = `<span class="mm-trade-badge paused" title="BUY paused by ${reason} guard while SELL exit remains active">⏸️ BUY PAUSED (${reason}) | SELL ${sPlaced} Lots @ ${sPrice}</span>`;
+        stateBadge = `<span class="mm-trade-badge paused" title="BUY paused by ${reason} guard while SELL exit remains active">⏸️ BUY PAUSED (${reason}${pausedCountdownStr}) | SELL ${sPlaced} Lots @ ${sPrice}</span>`;
         cardClass += ' paused-guard';
       } else {
         stateBadge = `<span class="mm-trade-badge dual" title="Dual-Sided: Resting Buy pegging bid while Sell exit floats at ask">⚡ DUAL: BUY ${bFill}/${tot} @ ${bPrice} | SELL ${sPlaced} Lots @ ${sPrice}</span>`;
@@ -1874,10 +1878,10 @@ function renderActiveMmTrades(trades) {
       stateBadge = `<span class="mm-trade-badge buying">⚡ PARTIAL BUY: ${filled}/${tot} Lots Filled @ $${t.buy_fill_price || t.buy_limit_price || '--'}</span>`;
     } else if (t.state === 'BUY_OPEN' || t.state === 'PLACING_BUY') {
       if (t.buy_peg_status === 'PAUSED_LOW_EDGE') {
-        stateBadge = `<span class="mm-trade-badge paused" title="Edge % Guard: BUY order paused until live Edge % recovers.">⏸️ PAUSED (LOW EDGE)</span>`;
+        stateBadge = `<span class="mm-trade-badge paused" title="Edge % Guard: BUY order paused until live Edge % recovers.">⏸️ PAUSED (LOW EDGE${pausedCountdownStr})</span>`;
         cardClass += ' paused-guard';
       } else if (t.buy_peg_status === 'PAUSED_LOW_TICKS') {
-        stateBadge = `<span class="mm-trade-badge paused" title="Spread Ticks Guard: BUY order paused until live Spread Ticks widen.">⏸️ PAUSED (LOW TICKS)</span>`;
+        stateBadge = `<span class="mm-trade-badge paused" title="Spread Ticks Guard: BUY order paused until live Spread Ticks widen.">⏸️ PAUSED (LOW TICKS${pausedCountdownStr})</span>`;
         cardClass += ' paused-guard';
       } else if (t.buy_peg_status === 'GUARD_SPREAD_COLLAPSED') {
         stateBadge = `<span class="mm-trade-badge" style="background: rgba(245, 158, 11, 0.25); color: #f59e0b; border: 1px solid #f59e0b;" title="Minimum Spread Guard: Remaining spread is too narrow. Chasing blocked to protect capital.">🛡️ SPREAD GUARD: HOLDING @ $${t.buy_limit_price || '--'}</span>`;
@@ -2739,6 +2743,8 @@ function _applyAutoSettingsToInputs(src) {
   const inpAutoWait = document.getElementById('profileAutoWaitSec');
   const inpAutoMax = document.getElementById('profileAutoMaxConcurrent');
   const inpAutoCd = document.getElementById('profileAutoCooldownSec');
+  const inpAutoPausedCancel = document.getElementById('profileAutoPausedCancelSec');
+  const chkAutoStopPartial = document.getElementById('profileAutoPausedStopPartial');
   if (selAutoMode && src.auto_sizing_mode) selAutoMode.value = src.auto_sizing_mode;
   if (inpAutoAmt && src.auto_fixed_amount_inr !== undefined) inpAutoAmt.value = src.auto_fixed_amount_inr;
   if (inpAutoBtc && src.auto_lot_size_btc !== undefined) inpAutoBtc.value = src.auto_lot_size_btc;
@@ -2746,6 +2752,8 @@ function _applyAutoSettingsToInputs(src) {
   if (inpAutoWait && src.auto_wait_seconds !== undefined) inpAutoWait.value = src.auto_wait_seconds;
   if (inpAutoMax && src.auto_max_concurrent !== undefined) inpAutoMax.value = src.auto_max_concurrent;
   if (inpAutoCd && src.auto_cooldown_seconds !== undefined) inpAutoCd.value = src.auto_cooldown_seconds;
+  if (inpAutoPausedCancel && src.auto_paused_cancel_sec !== undefined) inpAutoPausedCancel.value = src.auto_paused_cancel_sec;
+  if (chkAutoStopPartial) chkAutoStopPartial.checked = src.auto_paused_stop_partial === true;
 }
 
 function onProfileAutoSizingModeChange() {
@@ -2815,8 +2823,12 @@ async function pollAutoTradeStatus() {
     if (res && res.success) {
       _renderAutoTradeToggleBtn(res.enabled, res.active_count, res.max_concurrent);
       window.mmAutoWaitingMap = res.waiting_map || {};
+      window.mmPausedCountdownMap = res.paused_countdown_map || {};
       if (typeof updateStrikesTableActiveTradeStatus === 'function') {
         updateStrikesTableActiveTradeStatus();
+      }
+      if (Object.keys(window.mmPausedCountdownMap).length > 0 && typeof renderActiveMmTrades === 'function' && Array.isArray(mmActiveTradesCache)) {
+        renderActiveMmTrades(mmActiveTradesCache);
       }
       if (res.enabled && !_autoTradePollTimer) {
         _autoTradePollTimer = setInterval(pollAutoTradeStatus, 2000);
@@ -2842,6 +2854,7 @@ async function toggleAutoTradeMode() {
         pollAutoTradeStatus();
       } else {
         window.mmAutoWaitingMap = {};
+        window.mmPausedCountdownMap = {};
         showToast('🤖 Auto Trade Mode DISABLED.', 'normal');
         if (_autoTradePollTimer) {
           clearInterval(_autoTradePollTimer);
@@ -2883,6 +2896,8 @@ async function saveProfileSettingsFromModal() {
   const autoWaitSec = Math.max(0, parseInt(document.getElementById('profileAutoWaitSec')?.value ?? '10'));
   const autoMaxConc = Math.max(1, parseInt(document.getElementById('profileAutoMaxConcurrent')?.value || '5'));
   const autoCooldownSec = Math.max(0, parseInt(document.getElementById('profileAutoCooldownSec')?.value ?? '60'));
+  const autoPausedCancelSec = Math.max(0, parseInt(document.getElementById('profileAutoPausedCancelSec')?.value ?? '180'));
+  const autoPausedStopPartial = document.getElementById('profileAutoPausedStopPartial')?.checked === true;
 
   const token = document.getElementById('tgModalBotToken')?.value.trim();
   const chatId = document.getElementById('tgModalChatId')?.value.trim();
@@ -2913,6 +2928,8 @@ async function saveProfileSettingsFromModal() {
       auto_wait_seconds: autoWaitSec,
       auto_max_concurrent: autoMaxConc,
       auto_cooldown_seconds: autoCooldownSec,
+      auto_paused_cancel_sec: autoPausedCancelSec,
+      auto_paused_stop_partial: autoPausedStopPartial,
       bot_token: token,
       chat_id: chatId,
       notify_secs: sec,

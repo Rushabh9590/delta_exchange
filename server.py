@@ -1470,6 +1470,14 @@ def _read_profile_sizing_from_env() -> dict:
     except (ValueError, TypeError):
         auto_cooldown_seconds = 60
 
+    try:
+        auto_paused_cancel_sec = max(0, int(str(os.getenv("MM_AUTO_PAUSED_CANCEL_SEC", "180")).strip("'\" \t\r\n")))
+    except (ValueError, TypeError):
+        auto_paused_cancel_sec = 180
+
+    raw_auto_stop_partial = str(os.getenv("MM_AUTO_PAUSED_STOP_PARTIAL", "false")).strip("'\" \t\r\n").lower()
+    auto_paused_stop_partial = raw_auto_stop_partial in ("true", "1", "yes", "on")
+
     return {
         "lot_size_btc": lot_btc,
         "lot_size_eth": lot_eth,
@@ -1492,6 +1500,8 @@ def _read_profile_sizing_from_env() -> dict:
         "auto_wait_seconds": auto_wait_seconds,
         "auto_max_concurrent": auto_max_concurrent,
         "auto_cooldown_seconds": auto_cooldown_seconds,
+        "auto_paused_cancel_sec": auto_paused_cancel_sec,
+        "auto_paused_stop_partial": auto_paused_stop_partial,
     }
 
 
@@ -1549,6 +1559,8 @@ def update_profile_settings():
         auto_wait_seconds = data.get("auto_wait_seconds")
         auto_max_concurrent = data.get("auto_max_concurrent")
         auto_cooldown_seconds = data.get("auto_cooldown_seconds")
+        auto_paused_cancel_sec = data.get("auto_paused_cancel_sec")
+        auto_paused_stop_partial = data.get("auto_paused_stop_partial")
         
         if lot_btc is not None:
             try:
@@ -1700,6 +1712,7 @@ def update_profile_settings():
             ("MM_AUTO_WAIT_SECONDS", auto_wait_seconds, False, 0),
             ("MM_AUTO_MAX_CONCURRENT", auto_max_concurrent, False, 1),
             ("MM_AUTO_COOLDOWN_SECONDS", auto_cooldown_seconds, False, 0),
+            ("MM_AUTO_PAUSED_CANCEL_SEC", auto_paused_cancel_sec, False, 0),
         ]:
             if raw_val is not None:
                 try:
@@ -1711,6 +1724,14 @@ def update_profile_settings():
                     os.environ[env_key] = str(v)
                 except (ValueError, TypeError):
                     pass
+
+        if auto_paused_stop_partial is not None:
+            sp_str = "true" if str(auto_paused_stop_partial).strip().lower() in ("true", "1", "yes", "on") else "false"
+            try:
+                set_key(env_file, "MM_AUTO_PAUSED_STOP_PARTIAL", sp_str, quote_mode="never")
+            except TypeError:
+                set_key(env_file, "MM_AUTO_PAUSED_STOP_PARTIAL", sp_str)
+            os.environ["MM_AUTO_PAUSED_STOP_PARTIAL"] = sp_str
 
         # Update Telegram settings if provided
         tg_updated = save_telegram_config(
@@ -1955,6 +1976,7 @@ _AUTO_TRADE_STATE = {
     },
     "qualified_since": {},   # symbol -> first_seen_ts
     "cooldown_until": {},    # symbol -> cooldown_expiry_ts
+    "paused_full_since": {}, # trade_id -> first_ts when slots are full
     "last_error": None,
 }
 
@@ -1972,9 +1994,12 @@ def _auto_trade_worker():
                 continue
 
             prof = _read_profile_sizing_from_env()
+            auto_max_conc = int(prof.get("auto_max_concurrent", 5))
             wait_secs = int(prof.get("auto_wait_seconds", 10))
-            max_conc = int(prof.get("auto_max_concurrent", 5))
+            max_conc = auto_max_conc
             cooldown_secs = int(prof.get("auto_cooldown_seconds", 60))
+            paused_cancel_sec = int(prof.get("auto_paused_cancel_sec", 180))
+            paused_stop_partial = bool(prof.get("auto_paused_stop_partial", False))
             auto_mode = prof.get("auto_sizing_mode", "fixed_amount")
             auto_amt_inr = float(prof.get("auto_fixed_amount_inr", 100.0))
             auto_btc_lots = int(prof.get("auto_lot_size_btc", 50))
@@ -2036,6 +2061,60 @@ def _auto_trade_worker():
                 if t.get("is_running") and t.get("state") not in ("COMPLETED_PROFIT", "COMPLETED_COST", "CANCELLED", "ERROR")
             ]
             active_syms = {str(t.get("symbol", "")).upper() for t in running_trades}
+
+            # Full-Slot Paused Countdown: Only start countdown when Max Open slots are FULL
+            paused_action_target = None
+            with _AUTO_TRADE_LOCK:
+                p_since = _AUTO_TRADE_STATE["paused_full_since"]
+                if paused_cancel_sec <= 0 or len(running_trades) < max_conc:
+                    p_since.clear()
+                else:
+                    eligible_paused = {}
+                    for t in running_trades:
+                        tid = t.get("trade_id")
+                        if not tid:
+                            continue
+                        if t.get("buy_peg_status") not in ("PAUSED_LOW_EDGE", "PAUSED_LOW_TICKS"):
+                            continue
+                        b_fill = int(t.get("buy_filled_qty") or 0)
+                        s_fill = int(t.get("sell_filled_qty") or 0)
+                        b_unfilled = int(t.get("buy_unfilled_qty") or 0)
+                        is_zero_fill = (b_fill == 0 and s_fill == 0)
+                        is_partial_fill = (b_fill > 0 and b_unfilled > 0)
+                        if is_zero_fill or (paused_stop_partial and is_partial_fill):
+                            eligible_paused[tid] = (t, is_zero_fill)
+
+                    for old_tid in list(p_since.keys()):
+                        if old_tid not in eligible_paused:
+                            p_since.pop(old_tid, None)
+
+                    oldest_tid = None
+                    oldest_ts = None
+                    for tid in eligible_paused:
+                        ts0 = p_since.setdefault(tid, now_ts)
+                        if (now_ts - ts0) >= paused_cancel_sec:
+                            if oldest_ts is None or ts0 < oldest_ts:
+                                oldest_ts = ts0
+                                oldest_tid = tid
+                    if oldest_tid:
+                        paused_action_target = (oldest_tid, *eligible_paused[oldest_tid])
+
+            if paused_action_target:
+                tid, t_obj, is_zero_fill = paused_action_target
+                sym_p = str(t_obj.get("symbol") or "").upper()
+                try:
+                    if is_zero_fill:
+                        mm_engine.cancel_trade(tid, market_close=False)
+                        print(f"[AUTO TRADE] Cancelled 0-fill paused trade {tid} ({sym_p}) after {paused_cancel_sec}s full-slot timeout to free slot.", flush=True)
+                    else:
+                        mm_engine.stop_buying(tid)
+                        print(f"[AUTO TRADE] Stopped buying on partial-fill paused trade {tid} ({sym_p}) after {paused_cancel_sec}s full-slot timeout.", flush=True)
+                except Exception as p_err:
+                    print(f"[AUTO TRADE NOTICE] Failed paused cleanup for {tid}: {p_err}", flush=True)
+                with _AUTO_TRADE_LOCK:
+                    _AUTO_TRADE_STATE["paused_full_since"].pop(tid, None)
+                    if sym_p:
+                        _AUTO_TRADE_STATE["cooldown_until"][sym_p] = time.time() + cooldown_secs
 
             # Map currently qualified eligible strikes
             qualified_map = {}
@@ -2139,6 +2218,7 @@ def get_auto_trade_status():
     prof = _read_profile_sizing_from_env()
     wait_secs = int(prof.get("auto_wait_seconds", 10))
     max_conc = int(prof.get("auto_max_concurrent", 5))
+    paused_cancel_sec = int(prof.get("auto_paused_cancel_sec", 180))
     now_ts = time.time()
     with _AUTO_TRADE_LOCK:
         enabled = _AUTO_TRADE_STATE["enabled"]
@@ -2147,6 +2227,10 @@ def get_auto_trade_status():
             sym: max(0, int(round(wait_secs - (now_ts - ts))))
             for sym, ts in _AUTO_TRADE_STATE["qualified_since"].items()
         } if enabled else {}
+        paused_countdown_map = {
+            tid: max(0, int(round(paused_cancel_sec - (now_ts - ts))))
+            for tid, ts in _AUTO_TRADE_STATE["paused_full_since"].items()
+        } if (enabled and paused_cancel_sec > 0) else {}
         last_err = _AUTO_TRADE_STATE.get("last_error")
 
     active_trades = mm_engine.list_active() or []
@@ -2159,6 +2243,7 @@ def get_auto_trade_status():
         "enabled": enabled,
         "filters": filters,
         "waiting_map": waiting_map,
+        "paused_countdown_map": paused_countdown_map,
         "wait_seconds": wait_secs,
         "active_count": active_count,
         "max_concurrent": max_conc,
@@ -2190,6 +2275,7 @@ def toggle_auto_trade():
             _AUTO_TRADE_STATE["enabled"] = new_en
             if not new_en:
                 _AUTO_TRADE_STATE["qualified_since"].clear()
+                _AUTO_TRADE_STATE["paused_full_since"].clear()
         f = _AUTO_TRADE_STATE["filters"]
         if data.get("underlying") in ("ALL", "BTC", "ETH"):
             f["underlying"] = data["underlying"]

@@ -1348,8 +1348,21 @@
                   style="width: 100%; background: #0b0e14; border: 1px solid rgba(148, 163, 184, 0.4); border-radius: 6px; padding: 5px 8px; color: #e2e8f0; font-weight: 700; font-family: monospace; font-size: 0.95rem;" />
               </div>
             </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; align-items: center;">
+              <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(249, 115, 22, 0.3); border-radius: 8px; padding: 8px;">
+                <label style="font-size: 0.68rem; color: #fb923c; font-weight: 700; display: block; margin-bottom: 4px;">Auto-Cancel Paused (0-Fill) After (Sec):</label>
+                <input type="number" min="0" max="3600" id="profileAutoPausedCancelSec" value="180"
+                  style="width: 100%; background: #0b0e14; border: 1px solid rgba(249, 115, 22, 0.45); border-radius: 6px; padding: 5px 8px; color: #fb923c; font-weight: 700; font-family: monospace; font-size: 0.95rem;" />
+              </div>
+              <label for="profileAutoPausedStopPartial"
+                style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; padding: 10px; display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 0.72rem; color: #cbd5e1; font-weight: 600; height: 100%;">
+                <input type="checkbox" id="profileAutoPausedStopPartial"
+                  style="width: 15px; height: 15px; accent-color: #f97316; cursor: pointer; flex-shrink: 0;" />
+                <span>Also Stop-Buying Partial Fills if Paused &gt; Timeout</span>
+              </label>
+            </div>
             <div style="font-size: 0.7rem; color: #94a3b8; margin-top: 6px; line-height: 1.4;">
-              When Auto Mode is ON, a qualified strike must stay inside your filter criteria for <strong>Wait Time</strong> seconds before auto-launching using your selected Auto Trade Size Mode.
+              Paused countdown only starts when <strong>Max Open</strong> slots are full (0 = disabled). When Auto Mode is ON, qualified strikes must stay inside criteria for <strong>Wait Time</strong> seconds.
             </div>
           </div>
         </div>
@@ -2135,7 +2148,7 @@
   <script src="/static/js/multileg.js?v=3.4.1"></script>
   <script src="/static/js/option_order_modal.js?v=3.7.0"></script>
   <script src="/static/js/optionchain.js?v=3.7.1"></script>
-  <script src="/static/js/mm_strikes.js?v=4.7.8"></script>
+  <script src="/static/js/mm_strikes.js?v=4.7.9"></script>
   <script src="/static/js/app.js?v=4.5.9"></script>
 </body>
 
