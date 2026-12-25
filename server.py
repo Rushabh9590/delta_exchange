@@ -1132,6 +1132,120 @@ _MM_STRIKES_HTTP_CACHE = {}
 _MM_STRIKES_HTTP_LOCK = threading.Lock()
 
 
+def _compute_and_cache_mm_strikes(
+    underlying: str,
+    expiry,
+    min_bid: float | None,
+    min_ticks: float | None,
+    min_edge: float | None,
+    min_oi_btc: float | None,
+    min_oi_eth: float | None,
+    max_cache_age: float = 5.0,
+) -> tuple[str, dict | None]:
+    """Shared MM strikes evaluator & cache used by both /api/mm/strikes and _auto_trade_worker."""
+    cache_key = (underlying, expiry or "ALL", min_bid, min_ticks, min_edge, min_oi_btc, min_oi_eth)
+    now_ts = time.time()
+    with _MM_STRIKES_HTTP_LOCK:
+        cached_entry = _MM_STRIKES_HTTP_CACHE.get(cache_key)
+        if cached_entry and (now_ts - cached_entry["ts"] < max_cache_age):
+            return cached_entry["json"], cached_entry.get("data")
+
+    client = get_client(require_auth=False)
+
+    if underlying == "ALL":
+        get_all_products(client)
+        get_cached_bulk_tickers(client=client, max_age_seconds=min(2.0, max_cache_age))
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            fut_btc = executor.submit(
+                evaluate_mm_strikes,
+                underlying="BTC",
+                expiry=expiry,
+                min_bid_price=min_bid,
+                min_spread_ticks=min_ticks,
+                min_net_edge_pct=min_edge,
+                client=client,
+                check_alerts=False,
+                min_oi_value=min_oi_btc,
+            )
+            fut_eth = executor.submit(
+                evaluate_mm_strikes,
+                underlying="ETH",
+                expiry=expiry,
+                min_bid_price=min_bid,
+                min_spread_ticks=min_ticks,
+                min_net_edge_pct=min_edge,
+                client=client,
+                check_alerts=False,
+                min_oi_value=min_oi_eth,
+            )
+            btc_data = fut_btc.result()
+            eth_data = fut_eth.result()
+
+        all_strikes = (btc_data.get("all_strikes") or []) + (eth_data.get("all_strikes") or [])
+        qualified_strikes = (btc_data.get("qualified_strikes") or []) + (eth_data.get("qualified_strikes") or [])
+        qualified_strikes.sort(
+            key=lambda x: (
+                x.get("qual_duration_sec") or 0.0,
+                x.get("net_edge_pct", 0),
+                x.get("spread_ticks", 0),
+            ),
+            reverse=True,
+        )
+
+        btc_sum = btc_data.get("summary") or {}
+        eth_sum = eth_data.get("summary") or {}
+        summary = {
+            "total_scanned": btc_sum.get("total_scanned", 0) + eth_sum.get("total_scanned", 0),
+            "total_qualified": len(qualified_strikes),
+            "max_spread_ticks": max(btc_sum.get("max_spread_ticks", 0), eth_sum.get("max_spread_ticks", 0)),
+            "max_net_edge_pct": max(btc_sum.get("max_net_edge_pct", 0), eth_sum.get("max_net_edge_pct", 0)),
+        }
+
+        merged_expiries = []
+        seen_exp = {}
+        for exp in (btc_data.get("expiries") or []) + (eth_data.get("expiries") or []):
+            e_val = exp.get("expiry")
+            if e_val:
+                if e_val not in seen_exp:
+                    exp_copy = dict(exp)
+                    seen_exp[e_val] = exp_copy
+                    merged_expiries.append(exp_copy)
+                else:
+                    seen_exp[e_val]["total_strikes"] = seen_exp[e_val].get("total_strikes", 0) + exp.get("total_strikes", 0)
+
+        data = {
+            "success": True,
+            "underlying": "ALL",
+            "selected_expiry": btc_data.get("selected_expiry") or eth_data.get("selected_expiry"),
+            "spot_price": btc_data.get("spot_price", 0.0),
+            "btc_spot": btc_data.get("spot_price", 0.0),
+            "eth_spot": eth_data.get("spot_price", 0.0),
+            "criteria": btc_data.get("criteria"),
+            "summary": summary,
+            "qualified_strikes": qualified_strikes,
+            "all_strikes": all_strikes,
+            "expiries": merged_expiries,
+            "timestamp": time.time(),
+        }
+    else:
+        single_min_oi = min_oi_btc if underlying == "BTC" else min_oi_eth
+        data = evaluate_mm_strikes(
+            underlying=underlying,
+            expiry=expiry,
+            min_bid_price=min_bid,
+            min_spread_ticks=min_ticks,
+            min_net_edge_pct=min_edge,
+            client=client,
+            check_alerts=False,
+            min_oi_value=single_min_oi,
+        )
+
+    payload_json = app.json.dumps(data)
+    with _MM_STRIKES_HTTP_LOCK:
+        _MM_STRIKES_HTTP_CACHE[cache_key] = {"ts": time.time(), "json": payload_json, "data": data}
+    return payload_json, data
+
+
 @app.route("/api/mm/strikes", methods=["GET"])
 def get_market_making_strikes():
     """
@@ -1166,112 +1280,16 @@ def get_market_making_strikes():
         min_oi_btc = _parse_float(request.args.get("min_oi_btc"), min_oi_value)
         min_oi_eth = _parse_float(request.args.get("min_oi_eth"), min_oi_value)
 
-        cache_key = (underlying, expiry or "ALL", min_bid, min_ticks, min_edge, min_oi_btc, min_oi_eth)
-        now_ts = time.time()
-        with _MM_STRIKES_HTTP_LOCK:
-            cached_entry = _MM_STRIKES_HTTP_CACHE.get(cache_key)
-            if cached_entry and (now_ts - cached_entry["ts"] < 5.0):
-                return app.response_class(cached_entry["json"], mimetype="application/json")
-
-        client = get_client(require_auth=False)
-
-        if underlying == "ALL":
-            # Pre-warm shared caches once before fanning out BTC/ETH threads to avoid lock contention
-            get_all_products(client)
-            get_cached_bulk_tickers(client=client, max_age_seconds=2.0)
-            with ThreadPoolExecutor(max_workers=2) as executor:
-                fut_btc = executor.submit(
-                    evaluate_mm_strikes,
-                    underlying="BTC",
-                    expiry=expiry,
-                    min_bid_price=min_bid,
-                    min_spread_ticks=min_ticks,
-                    min_net_edge_pct=min_edge,
-                    client=client,
-                    check_alerts=False,
-                    min_oi_value=min_oi_btc
-                )
-                fut_eth = executor.submit(
-                    evaluate_mm_strikes,
-                    underlying="ETH",
-                    expiry=expiry,
-                    min_bid_price=min_bid,
-                    min_spread_ticks=min_ticks,
-                    min_net_edge_pct=min_edge,
-                    client=client,
-                    check_alerts=False,
-                    min_oi_value=min_oi_eth
-                )
-                btc_data = fut_btc.result()
-                eth_data = fut_eth.result()
-
-            all_strikes = (btc_data.get("all_strikes") or []) + (eth_data.get("all_strikes") or [])
-            qualified_strikes = (btc_data.get("qualified_strikes") or []) + (eth_data.get("qualified_strikes") or [])
-            # Sort qualified strikes: oldest qualified first (longest qual_duration_sec at top),
-            # newly qualified strikes placed at the bottom!
-            qualified_strikes.sort(
-                key=lambda x: (
-                    x.get("qual_duration_sec") or 0.0,
-                    x.get("net_edge_pct", 0),
-                    x.get("spread_ticks", 0)
-                ),
-                reverse=True
-            )
-
-            btc_sum = btc_data.get("summary") or {}
-            eth_sum = eth_data.get("summary") or {}
-            summary = {
-                "total_scanned": btc_sum.get("total_scanned", 0) + eth_sum.get("total_scanned", 0),
-                "total_qualified": len(qualified_strikes),
-                "max_spread_ticks": max(btc_sum.get("max_spread_ticks", 0), eth_sum.get("max_spread_ticks", 0)),
-                "max_net_edge_pct": max(btc_sum.get("max_net_edge_pct", 0), eth_sum.get("max_net_edge_pct", 0)),
-            }
-
-            merged_expiries = []
-            seen_exp = {}
-            for exp in (btc_data.get("expiries") or []) + (eth_data.get("expiries") or []):
-                e_val = exp.get("expiry")
-                if e_val:
-                    if e_val not in seen_exp:
-                        exp_copy = dict(exp)
-                        seen_exp[e_val] = exp_copy
-                        merged_expiries.append(exp_copy)
-                    else:
-                        seen_exp[e_val]["total_strikes"] = seen_exp[e_val].get("total_strikes", 0) + exp.get("total_strikes", 0)
-
-            data = {
-                "success": True,
-                "underlying": "ALL",
-                "selected_expiry": btc_data.get("selected_expiry") or eth_data.get("selected_expiry"),
-                "spot_price": btc_data.get("spot_price", 0.0),
-                "btc_spot": btc_data.get("spot_price", 0.0),
-                "eth_spot": eth_data.get("spot_price", 0.0),
-                "criteria": btc_data.get("criteria"),
-                "summary": summary,
-                "qualified_strikes": qualified_strikes,
-                "all_strikes": all_strikes,
-                "expiries": merged_expiries,
-                "timestamp": time.time()
-            }
-            payload_json = app.json.dumps(data)
-            with _MM_STRIKES_HTTP_LOCK:
-                _MM_STRIKES_HTTP_CACHE[cache_key] = {"ts": time.time(), "json": payload_json}
-            return app.response_class(payload_json, mimetype="application/json")
-
-        single_min_oi = min_oi_btc if underlying == "BTC" else min_oi_eth
-        data = evaluate_mm_strikes(
+        payload_json, _ = _compute_and_cache_mm_strikes(
             underlying=underlying,
             expiry=expiry,
-            min_bid_price=min_bid,
-            min_spread_ticks=min_ticks,
-            min_net_edge_pct=min_edge,
-            client=client,
-            check_alerts=False,
-            min_oi_value=single_min_oi
+            min_bid=min_bid,
+            min_ticks=min_ticks,
+            min_edge=min_edge,
+            min_oi_btc=min_oi_btc,
+            min_oi_eth=min_oi_eth,
+            max_cache_age=5.0,
         )
-        payload_json = app.json.dumps(data)
-        with _MM_STRIKES_HTTP_LOCK:
-            _MM_STRIKES_HTTP_CACHE[cache_key] = {"ts": time.time(), "json": payload_json}
         return app.response_class(payload_json, mimetype="application/json")
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
@@ -2015,44 +2033,17 @@ def _auto_trade_worker():
             min_oi_eth = float(filters.get("min_oi_eth", 800.0) or 0.0)
             acct = str(filters.get("account", "sub") or "sub").lower()
 
-            client = get_client(require_auth=False)
-            get_all_products(client)
-            get_cached_bulk_tickers(client=client, max_age_seconds=1.5)
-            qualified_list = []
-            if underlying == "ALL":
-                with ThreadPoolExecutor(max_workers=2) as executor:
-                    fut_btc = executor.submit(
-                        evaluate_mm_strikes,
-                        underlying="BTC", expiry=None,
-                        min_bid_price=min_bid, min_spread_ticks=min_ticks,
-                        min_net_edge_pct=min_edge, client=client,
-                        check_alerts=False, min_oi_value=min_oi_btc,
-                    )
-                    fut_eth = executor.submit(
-                        evaluate_mm_strikes,
-                        underlying="ETH", expiry=None,
-                        min_bid_price=min_bid, min_spread_ticks=min_ticks,
-                        min_net_edge_pct=min_edge, client=client,
-                        check_alerts=False, min_oi_value=min_oi_eth,
-                    )
-                    qualified_list.extend((fut_btc.result() or {}).get("qualified_strikes") or [])
-                    qualified_list.extend((fut_eth.result() or {}).get("qualified_strikes") or [])
-            elif underlying == "BTC":
-                res_btc = evaluate_mm_strikes(
-                    underlying="BTC", expiry=None,
-                    min_bid_price=min_bid, min_spread_ticks=min_ticks,
-                    min_net_edge_pct=min_edge, client=client,
-                    check_alerts=False, min_oi_value=min_oi_btc,
-                )
-                qualified_list.extend(res_btc.get("qualified_strikes") or [])
-            elif underlying == "ETH":
-                res_eth = evaluate_mm_strikes(
-                    underlying="ETH", expiry=None,
-                    min_bid_price=min_bid, min_spread_ticks=min_ticks,
-                    min_net_edge_pct=min_edge, client=client,
-                    check_alerts=False, min_oi_value=min_oi_eth,
-                )
-                qualified_list.extend(res_eth.get("qualified_strikes") or [])
+            _, scan_data = _compute_and_cache_mm_strikes(
+                underlying=underlying,
+                expiry=None,
+                min_bid=min_bid,
+                min_ticks=min_ticks,
+                min_edge=min_edge,
+                min_oi_btc=min_oi_btc,
+                min_oi_eth=min_oi_eth,
+                max_cache_age=1.0,
+            )
+            qualified_list = (scan_data or {}).get("qualified_strikes") or []
 
             now_ts = time.time()
             active_trades = mm_engine.list_active() or []
