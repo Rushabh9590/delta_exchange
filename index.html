@@ -1117,10 +1117,10 @@
         </div>
       </div>
 
-      <!-- Settings Cards Grid -->
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px;">
+      <!-- Unified Single Settings Card -->
+      <div style="display: flex; flex-direction: column; gap: 18px;">
 
-        <!-- CARD 1: MARKET MAKING & ORDER SIZING -->
+        <!-- UNIFIED SETTINGS BOX -->
         <div
           style="background: #131722; border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 12px; padding: 22px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.25);">
           <div
@@ -1365,13 +1365,10 @@
               Paused countdown only starts when <strong>Max Open</strong> slots are full (0 = disabled). When Auto Mode is ON, qualified strikes must stay inside criteria for <strong>Wait Time</strong> seconds.
             </div>
           </div>
-        </div>
 
-        <!-- CARD 2: TELEGRAM ALERTS CONFIGURATION -->
-        <div
-          style="background: #131722; border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 12px; padding: 22px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.25);">
+          <!-- TELEGRAM ALERTS SECTION (inside same box) -->
           <div
-            style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 12px;">
+            style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid rgba(255,255,255,0.08); border-bottom: 1px solid rgba(255,255,255,0.08); padding: 14px 0 12px 0; margin-top: 6px;">
             <div
               style="font-size: 0.95rem; font-weight: 700; color: #38bdf8; display: flex; align-items: center; gap: 8px;">
               <span>✈️ Telegram Notification Alerts</span>

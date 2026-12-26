@@ -1130,6 +1130,7 @@ def get_options_chain():
 
 _MM_STRIKES_HTTP_CACHE = {}
 _MM_STRIKES_HTTP_LOCK = threading.Lock()
+_LAST_MM_HTTP_REQ_TS = 0.0
 
 
 def _compute_and_cache_mm_strikes(
@@ -1141,7 +1142,8 @@ def _compute_and_cache_mm_strikes(
     min_oi_btc: float | None,
     min_oi_eth: float | None,
     max_cache_age: float = 5.0,
-) -> tuple[str, dict | None]:
+    include_all: bool = True,
+) -> tuple[str | None, dict | None]:
     """Shared MM strikes evaluator & cache used by both /api/mm/strikes and _auto_trade_worker."""
     cache_key = (underlying, expiry or "ALL", min_bid, min_ticks, min_edge, min_oi_btc, min_oi_eth)
     now_ts = time.time()
@@ -1166,6 +1168,7 @@ def _compute_and_cache_mm_strikes(
                 client=client,
                 check_alerts=False,
                 min_oi_value=min_oi_btc,
+                include_all=include_all,
             )
             fut_eth = executor.submit(
                 evaluate_mm_strikes,
@@ -1177,11 +1180,12 @@ def _compute_and_cache_mm_strikes(
                 client=client,
                 check_alerts=False,
                 min_oi_value=min_oi_eth,
+                include_all=include_all,
             )
             btc_data = fut_btc.result()
             eth_data = fut_eth.result()
 
-        all_strikes = (btc_data.get("all_strikes") or []) + (eth_data.get("all_strikes") or [])
+        all_strikes = ((btc_data.get("all_strikes") or []) + (eth_data.get("all_strikes") or [])) if include_all else []
         qualified_strikes = (btc_data.get("qualified_strikes") or []) + (eth_data.get("qualified_strikes") or [])
         qualified_strikes.sort(
             key=lambda x: (
@@ -1238,7 +1242,11 @@ def _compute_and_cache_mm_strikes(
             client=client,
             check_alerts=False,
             min_oi_value=single_min_oi,
+            include_all=include_all,
         )
+
+    if not include_all:
+        return None, data
 
     payload_json = app.json.dumps(data)
     with _MM_STRIKES_HTTP_LOCK:
@@ -1253,6 +1261,8 @@ def get_market_making_strikes():
     (Spread, Mid, Net Edge, Net Edge %, Spread Ticks), and returns qualified strikes.
     Supports underlying="ALL", "BTC", or "ETH".
     """
+    global _LAST_MM_HTTP_REQ_TS
+    _LAST_MM_HTTP_REQ_TS = time.time()
     try:
         underlying = request.args.get("underlying", "ALL").strip().upper()
         if underlying not in ["ALL", "BTC", "ETH"]:
@@ -2033,6 +2043,7 @@ def _auto_trade_worker():
             min_oi_eth = float(filters.get("min_oi_eth", 800.0) or 0.0)
             acct = str(filters.get("account", "sub") or "sub").lower()
 
+            browser_active = (time.time() - _LAST_MM_HTTP_REQ_TS) < 10.0
             _, scan_data = _compute_and_cache_mm_strikes(
                 underlying=underlying,
                 expiry=None,
@@ -2042,6 +2053,7 @@ def _auto_trade_worker():
                 min_oi_btc=min_oi_btc,
                 min_oi_eth=min_oi_eth,
                 max_cache_age=1.0,
+                include_all=browser_active,
             )
             qualified_list = (scan_data or {}).get("qualified_strikes") or []
 

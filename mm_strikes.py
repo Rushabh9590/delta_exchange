@@ -463,6 +463,64 @@ def _evaluate_single_contract(
     return item
 
 
+_PREINDEXED_CONTRACTS_CACHE = {}
+
+
+def _get_preindexed_contracts(asset: str, all_prods: list, exp_map: dict, atm_strike) -> list:
+    """Builds/reuses a compact pre-indexed list of active option contracts for fast 1s scanning."""
+    exp_sig = tuple(sorted(exp_map.keys()))
+    cache_key = (asset, exp_sig, atm_strike)
+    now_ts = time.time()
+    cached = _PREINDEXED_CONTRACTS_CACHE.get(cache_key)
+    if cached and (now_ts - cached["ts"] < 60.0):
+        return cached["items"]
+
+    items = []
+    default_tick = 0.1 if asset == "BTC" else 0.01
+    token = f"-{asset}-"
+    for p in all_prods:
+        sym = (p.get("symbol") or "").upper()
+        if token not in sym or "-" not in sym:
+            continue
+        exp_code = sym.rsplit("-", 1)[-1]
+        exp_entry = exp_map.get(exp_code)
+        if not exp_entry:
+            continue
+
+        c_type = (p.get("contract_type") or "").lower()
+        is_call = "call" in c_type or sym.startswith("C-")
+        is_put = "put" in c_type or sym.startswith("P-")
+        if not is_call and not is_put:
+            continue
+
+        raw_strike = p.get("strike_price")
+        strike_val = float(raw_strike) if raw_strike else None
+        if not strike_val:
+            continue
+
+        tick = float(p.get("tick_size") or default_tick)
+        p_specs = p.get("product_specs") or {}
+        specs_ro = bool(p_specs.get("oi_reduce_only_mode") or p_specs.get("only_reduce_only_orders_allowed"))
+        exp_atm = exp_entry.get("atm_strike") or atm_strike
+        items.append((
+            sym,
+            p.get("id"),
+            "CALL" if is_call else "PUT",
+            "CE" if is_call else "PE",
+            strike_val,
+            exp_code,
+            tick,
+            specs_ro,
+            (strike_val == exp_atm),
+        ))
+
+    # Keep cache bounded to recent entries
+    if len(_PREINDEXED_CONTRACTS_CACHE) > 8:
+        _PREINDEXED_CONTRACTS_CACHE.clear()
+    _PREINDEXED_CONTRACTS_CACHE[cache_key] = {"ts": now_ts, "items": items}
+    return items
+
+
 def evaluate_mm_strikes(
     underlying: str = "BTC",
     expiry: str = None,
@@ -471,7 +529,8 @@ def evaluate_mm_strikes(
     min_net_edge_pct: float = None,
     client = None,
     check_alerts: bool = True,
-    min_oi_value: float = 0.0
+    min_oi_value: float = 0.0,
+    include_all: bool = True
 ) -> dict:
     """
     Scans live Delta Exchange option chain contracts, computes Market Making metrics,
@@ -526,42 +585,34 @@ def evaluate_mm_strikes(
         exp_map = {e["expiry"]: e for e in expiries if e.get("expiry") and not is_expiry_expired(e["expiry"])}
         all_prods = get_all_products(c)
         live_tickers = get_cached_bulk_tickers(client=c, max_age_seconds=2.0)
+        preindexed = _get_preindexed_contracts(asset, all_prods, exp_map, atm_strike)
+        total_scanned_count = len(preindexed)
 
-        for p in all_prods:
-            sym = (p.get("symbol") or "").upper()
-            if f"-{asset}-" not in sym or "-" not in sym:
-                continue
-            exp_code = sym.rsplit("-", 1)[-1]
-            if exp_code not in exp_map:
-                continue
-
-            c_type = (p.get("contract_type") or "").lower()
-            is_call = "call" in c_type or sym.startswith("C-")
-            is_put = "put" in c_type or sym.startswith("P-")
-            if not is_call and not is_put:
-                continue
-
-            strike_val = float(p.get("strike_price") or 0) if p.get("strike_price") else None
-            if not strike_val:
-                continue
-
+        for sym, prod_id, opt_type, type_badge, strike_val, exp_code, tick, specs_ro, is_atm in preindexed:
             t = live_tickers.get(sym) or {}
             quotes = t.get("quotes") or {}
             best_bid = quotes.get("best_bid")
             best_ask = quotes.get("best_ask")
             bid = float(best_bid) if best_bid is not None else None
             ask = float(best_ask) if best_ask is not None else None
-            tick = float(p.get("tick_size") or (0.1 if asset == "BTC" else 0.01))
+
+            oi_val = t.get("oi") or t.get("oi_contracts") or t.get("oi_value") or t.get("open_interest")
+            oi = float(oi_val) if oi_val is not None else 0.0
+
+            # Fast early-skip in lightweight mode (never permanently drops strikes; re-checked every scan)
+            if not include_all:
+                if bid is None or bid < min_bid or ask is None or ask <= bid:
+                    continue
+                if min_oi_value > 0 and oi < min_oi_value:
+                    continue
 
             close_val = t.get("close")
             mark_val = t.get("mark_price")
             vol_val = t.get("volume")
-            oi_val = t.get("oi") or t.get("oi_contracts") or t.get("oi_value") or t.get("open_interest")
 
             ltp = float(close_val) if close_val is not None else None
             mark_price = float(mark_val) if mark_val is not None else 0.0
             volume = float(vol_val) if vol_val is not None else 0.0
-            oi = float(oi_val) if oi_val is not None else 0.0
 
             oi_usd_raw = t.get("oi_value_usd")
             if oi_usd_raw is not None:
@@ -572,17 +623,14 @@ def evaluate_mm_strikes(
             else:
                 oi_usd = oi * spot_price if spot_price else 0.0
 
-            p_specs = p.get("product_specs") or {}
-            specs_ro = bool(p_specs.get("oi_reduce_only_mode") or p_specs.get("only_reduce_only_orders_allowed"))
             oi_reduce = bool(t.get("oi_reduce_only_mode", False) or specs_ro)
-            exp_atm = exp_map[exp_code].get("atm_strike") or atm_strike
 
             item = _evaluate_single_contract(
                 contract_sym=sym,
-                product_id=p.get("id"),
+                product_id=prod_id,
                 asset=asset,
-                opt_type="CALL" if is_call else "PUT",
-                type_badge="CE" if is_call else "PE",
+                opt_type=opt_type,
+                type_badge=type_badge,
                 strike_val=strike_val,
                 exp_code=exp_code,
                 bid=bid,
@@ -594,17 +642,19 @@ def evaluate_mm_strikes(
                 oi=oi,
                 oi_usd=oi_usd,
                 oi_reduce=oi_reduce,
-                is_atm=(strike_val == exp_atm),
+                is_atm=is_atm,
                 min_bid=min_bid,
                 min_ticks=min_ticks,
                 min_edge=min_edge,
                 check_alerts=check_alerts,
                 min_oi_value=min_oi_value
             )
-            all_evaluated.append(item)
+            if include_all:
+                all_evaluated.append(item)
             if item["qualified"]:
                 qualified_strikes.append(item)
     else:
+        total_scanned_count = None
         chain_data = get_option_chain_data(underlying=asset, expiry=expiry, client=c)
 
         selected_expiry = chain_data.get("selected_expiry")
@@ -674,7 +724,7 @@ def evaluate_mm_strikes(
             "min_net_edge_pct": min_edge
         },
         "summary": {
-            "total_scanned": len(all_evaluated),
+            "total_scanned": total_scanned_count if total_scanned_count is not None else len(all_evaluated),
             "total_qualified": len(qualified_strikes),
             "max_spread_ticks": max_ticks,
             "max_net_edge_pct": max_edge
