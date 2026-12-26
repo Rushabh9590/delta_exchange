@@ -1250,6 +1250,9 @@ def _compute_and_cache_mm_strikes(
 
     payload_json = app.json.dumps(data)
     with _MM_STRIKES_HTTP_LOCK:
+        # Evict stale/excess filter cache entries to keep RAM bounded on 1 GB VMs
+        if len(_MM_STRIKES_HTTP_CACHE) >= 3 and cache_key not in _MM_STRIKES_HTTP_CACHE:
+            _MM_STRIKES_HTTP_CACHE.clear()
         _MM_STRIKES_HTTP_CACHE[cache_key] = {"ts": time.time(), "json": payload_json, "data": data}
     return payload_json, data
 
