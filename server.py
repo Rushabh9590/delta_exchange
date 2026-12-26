@@ -1993,18 +1993,50 @@ def get_active_market_making_trades():
 # ==============================================================================
 # AUTO TRADE MODE ENGINE (Background Worker + Waiting Period Stability Timer)
 # ==============================================================================
-_AUTO_TRADE_LOCK = threading.Lock()
-_AUTO_TRADE_STATE = {
-    "enabled": False,
-    "filters": {
+def _load_persisted_auto_trade_state() -> tuple[bool, dict]:
+    default_filters = {
         "underlying": "ALL",
         "min_bid": 0.3,
         "min_ticks": 5.0,
         "min_edge": 50.0,
         "min_oi_btc": 80.0,
         "min_oi_eth": 800.0,
-        "account": "sub",
-    },
+        "account": str(os.getenv("ACTIVE_ACCOUNT", "sub") or "sub").strip("'\" \t\r\n").lower(),
+    }
+    raw_en = str(os.getenv("MM_AUTO_TRADE_ENABLED", "false")).strip("'\" \t\r\n").lower()
+    enabled = raw_en in ("true", "1", "yes", "on")
+    raw_filters = str(os.getenv("MM_AUTO_TRADE_FILTERS", "")).strip("'\" \t\r\n")
+    if raw_filters:
+        try:
+            parsed = json.loads(raw_filters)
+            if isinstance(parsed, dict):
+                default_filters.update(parsed)
+        except Exception:
+            pass
+    return enabled, default_filters
+
+
+def _save_persisted_auto_trade_state(enabled: bool, filters: dict):
+    try:
+        from dotenv import set_key
+        env_file = find_dotenv() or os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+        en_str = "true" if enabled else "false"
+        f_json = json.dumps(filters, separators=(",", ":"))
+        for k, v in (("MM_AUTO_TRADE_ENABLED", en_str), ("MM_AUTO_TRADE_FILTERS", f_json)):
+            try:
+                set_key(env_file, k, v, quote_mode="never" if k == "MM_AUTO_TRADE_ENABLED" else "auto")
+            except TypeError:
+                set_key(env_file, k, v)
+            os.environ[k] = v
+    except Exception as e:
+        print(f"[AUTO TRADE PERSIST NOTICE] {e}", flush=True)
+
+
+_INIT_AUTO_ENABLED, _INIT_AUTO_FILTERS = _load_persisted_auto_trade_state()
+_AUTO_TRADE_LOCK = threading.Lock()
+_AUTO_TRADE_STATE = {
+    "enabled": _INIT_AUTO_ENABLED,
+    "filters": _INIT_AUTO_FILTERS,
     "qualified_since": {},   # symbol -> first_seen_ts
     "cooldown_until": {},    # symbol -> cooldown_expiry_ts
     "paused_full_since": {}, # trade_id -> first_ts when slots are full
@@ -2295,6 +2327,7 @@ def toggle_auto_trade():
             f["account"] = str(data["account"]).lower()
         enabled = _AUTO_TRADE_STATE["enabled"]
         filters = dict(f)
+    _save_persisted_auto_trade_state(enabled, filters)
     return jsonify({"success": True, "enabled": enabled, "filters": filters})
 
 
@@ -3376,5 +3409,5 @@ if __name__ == "__main__":
             print(f"[STARTUP WARMUP NOTICE] {warm_e}", flush=True)
 
     threading.Thread(target=_warm_mm_caches, daemon=True, name="MMCacheWarmup").start()
-    threading.Thread(target=_auto_trade_worker, daemon=True, name="MMAutoTradeWorker").start()
+    _ensure_auto_trade_worker_started()
     app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
