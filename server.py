@@ -951,7 +951,7 @@ def get_tickers_batch():
         client = get_client()
         result = {}
 
-        if ws_mgr and hasattr(ws_mgr, "subscribe_symbols"):
+        if ws_mgr and hasattr(ws_mgr, "subscribe_symbols") and len(symbols) <= 20:
             ws_mgr.subscribe_symbols(symbols)
 
         # Pre-fetch bulk tickers from REST for fallback if needed
@@ -1120,8 +1120,8 @@ def get_options_chain():
                             if q.get("oi") is not None and float(q.get("oi") or 0) > 0:
                                 contract["open_interest"] = float(q["oi"])
 
-            if hasattr(ws_mgr, "subscribe_symbols") and symbols_to_sub:
-                ws_mgr.subscribe_symbols(symbols_to_sub)
+            # Do not bulk-subscribe all 100+ option chain strikes to DeltaWS-Manager (prevents ~50% WS CPU overhead);
+            # Option Chain already reads live bulk tickers via get_cached_bulk_tickers().
 
         return jsonify(data)
     except Exception as e:
