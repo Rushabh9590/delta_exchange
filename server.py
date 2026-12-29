@@ -1994,6 +1994,13 @@ def get_active_market_making_trades():
 # AUTO TRADE MODE ENGINE (Background Worker + Waiting Period Stability Timer)
 # ==============================================================================
 def _load_persisted_auto_trade_state() -> tuple[bool, dict]:
+    try:
+        from dotenv import load_dotenv
+        env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+        if os.path.exists(env_path):
+            load_dotenv(dotenv_path=env_path, override=False)
+    except Exception:
+        pass
     default_filters = {
         "underlying": "ALL",
         "min_bid": 0.3,
@@ -2018,7 +2025,7 @@ def _load_persisted_auto_trade_state() -> tuple[bool, dict]:
 
 def _save_persisted_auto_trade_state(enabled: bool, filters: dict):
     try:
-        from dotenv import set_key
+        from dotenv import set_key, find_dotenv
         env_file = find_dotenv() or os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
         en_str = "true" if enabled else "false"
         f_json = json.dumps(filters, separators=(",", ":"))
