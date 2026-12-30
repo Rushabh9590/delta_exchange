@@ -288,6 +288,71 @@ function showToast(message, type = 'normal') {
   }, 3500);
 }
 
+function _applyDashboardPayload(data) {
+  if (!data || !data.success) return;
+
+  if (data.server_timestamp) {
+    serverTimeOffset = (Number(data.server_timestamp) * 1000) - Date.now();
+    updateExchangeClock();
+  }
+
+  if (data.environment) {
+    const envBadge = document.getElementById('envBadge');
+    if (envBadge) envBadge.textContent = data.environment;
+    const drawerEnvBadge = document.getElementById('drawerEnvBadge');
+    if (drawerEnvBadge) drawerEnvBadge.textContent = data.environment;
+  }
+  if (data.usd_to_inr_rate) {
+    usdToInrRate = Number(data.usd_to_inr_rate);
+    const rateDisplay = document.getElementById('rateDisplay');
+    if (rateDisplay) rateDisplay.textContent = `₹${usdToInrRate.toFixed(2)}`;
+    const drawerRateDisplay = document.getElementById('drawerRateDisplay');
+    if (drawerRateDisplay) drawerRateDisplay.textContent = `₹${usdToInrRate.toFixed(2)}`;
+  }
+
+  if (data.margin_mode) {
+    updateMarginModeUI(data.margin_mode);
+  }
+
+  const connStatus = document.getElementById('connStatus');
+  if (connStatus) {
+    connStatus.textContent = 'LIVE FEED';
+    connStatus.style.color = 'var(--accent-green)';
+  }
+
+  currentSummary = data.summary || {};
+  currentWallet = data.wallet || {};
+  currentPositions = data.positions || [];
+
+  renderDashboardValues();
+  renderPositionsTable();
+
+  // Instantly hydrate and render Open Orders from consolidated dashboard payload
+  if (data.orders && Array.isArray(data.orders)) {
+    currentLiveOrders = data.orders;
+    const lmOrdersBadge = document.getElementById('lmOrdersCountBadge');
+    if (lmOrdersBadge) lmOrdersBadge.textContent = currentLiveOrders.length;
+    const tableOrdersCount = document.getElementById('tableOrdersCount');
+    if (tableOrdersCount) tableOrdersCount.textContent = `${currentLiveOrders.length} Open`;
+    if (typeof renderOpenOrdersTable === 'function') {
+      renderOpenOrdersTable();
+    }
+  }
+}
+
+function _restoreCachedDashboard() {
+  try {
+    const acct = (window.currentActiveAccount || 'sub').toLowerCase();
+    const raw = sessionStorage.getItem(`delta_dashboard_cache_${acct}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.success) {
+        _applyDashboardPayload(parsed);
+      }
+    }
+  } catch (e) { /* ignore storage errors */ }
+}
+
 /**
  * Main fetch dashboard data via Live API
  */
@@ -310,53 +375,13 @@ async function fetchDashboardData(manual = false) {
       return;
     }
 
-    if (data.server_timestamp) {
-      serverTimeOffset = (Number(data.server_timestamp) * 1000) - Date.now();
-      updateExchangeClock();
-    }
+    _applyDashboardPayload(data);
+    try {
+      const acct = (window.currentActiveAccount || 'sub').toLowerCase();
+      sessionStorage.setItem(`delta_dashboard_cache_${acct}`, JSON.stringify(data));
+    } catch (e) { /* ignore storage quota errors */ }
 
-    if (data.environment) {
-      const envBadge = document.getElementById('envBadge');
-      if (envBadge) envBadge.textContent = data.environment;
-      const drawerEnvBadge = document.getElementById('drawerEnvBadge');
-      if (drawerEnvBadge) drawerEnvBadge.textContent = data.environment;
-    }
-    if (data.usd_to_inr_rate) {
-      usdToInrRate = Number(data.usd_to_inr_rate);
-      const rateDisplay = document.getElementById('rateDisplay');
-      if (rateDisplay) rateDisplay.textContent = `₹${usdToInrRate.toFixed(2)}`;
-      const drawerRateDisplay = document.getElementById('drawerRateDisplay');
-      if (drawerRateDisplay) drawerRateDisplay.textContent = `₹${usdToInrRate.toFixed(2)}`;
-    }
-
-    if (data.margin_mode) {
-      updateMarginModeUI(data.margin_mode);
-    }
-
-    const connStatus = document.getElementById('connStatus');
-    if (connStatus) {
-      connStatus.textContent = 'LIVE FEED';
-      connStatus.style.color = 'var(--accent-green)';
-    }
-
-    currentSummary = data.summary || {};
-    currentWallet = data.wallet || {};
-    currentPositions = data.positions || [];
-
-    renderDashboardValues();
-    renderPositionsTable();
-
-    // Instantly hydrate and render Open Orders from consolidated dashboard payload
-    if (data.orders && Array.isArray(data.orders)) {
-      currentLiveOrders = data.orders;
-      const lmOrdersBadge = document.getElementById('lmOrdersCountBadge');
-      if (lmOrdersBadge) lmOrdersBadge.textContent = currentLiveOrders.length;
-      const tableOrdersCount = document.getElementById('tableOrdersCount');
-      if (tableOrdersCount) tableOrdersCount.textContent = `${currentLiveOrders.length} Open`;
-      if (typeof renderOpenOrdersTable === 'function') {
-        renderOpenOrdersTable();
-      }
-    } else if (typeof fetchLiveOrders === 'function') {
+    if ((!data.orders || !Array.isArray(data.orders)) && typeof fetchLiveOrders === 'function') {
       fetchLiveOrders(true);
     }
 
@@ -829,6 +854,7 @@ window.addEventListener('DOMContentLoaded', () => {
     selUnderlying.value = studioUnderlying;
   }
 
+  _restoreCachedDashboard();
   fetchDashboardData(false);
   if (typeof fetchLiveOrders === 'function') {
     fetchLiveOrders(true);
