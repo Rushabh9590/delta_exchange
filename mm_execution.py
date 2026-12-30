@@ -131,11 +131,14 @@ def append_to_mm_log(line: str):
             pass
 
 
+_UNRECOVERED_TRADES: dict[str, dict] = {}
+
+
 def save_all_trades_state(active_dict: dict, history_list: list = None):
     """Atomically writes all active MM trade cycles and history to disk."""
     with _STATE_LOCK:
         try:
-            active_data = {}
+            active_data = dict(_UNRECOVERED_TRADES)
             for tid, cycle in list(active_dict.items()):
                 if hasattr(cycle, "to_persistence_dict"):
                     active_data[tid] = cycle.to_persistence_dict()
@@ -4342,6 +4345,7 @@ class DeltaMMEngine:
 
     def recover_persisted_cycles(self):
         """Reads persisted trades from disk and restores uncompleted trade cycles without duplicates."""
+        _UNRECOVERED_TRADES.clear()
         persisted = load_all_trades_state()
         active_trades = persisted.get("active_trades", {})
         raw_history = persisted.get("history", [])
@@ -4400,7 +4404,9 @@ class DeltaMMEngine:
                     self._add_history(cycle.to_dict(), max_items=50)
                     print(f"[MM-RECOVERY] Trade {cycle.trade_id} already concluded on exchange ({cycle.state}). Saved to history.", flush=True)
             except Exception as rec_err:
-                print(f"[MM-RECOVERY] Failed to restore trade {tid}: {rec_err}", flush=True)
+                if tid:
+                    _UNRECOVERED_TRADES[tid] = tdata
+                print(f"[MM-RECOVERY] Failed to restore trade {tid} (preserved in state file for next restart): {rec_err}", flush=True)
 
         # 2. Inspect history trades: ONLY resurrect if NO active cycle exists for this (pid, acct)
         # AND only resurrect at most 1 history cycle per contract from recent history!
