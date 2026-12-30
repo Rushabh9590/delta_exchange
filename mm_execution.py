@@ -377,6 +377,8 @@ class MMTradeCycle:
         dt_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         entry = f"[{dt_str}] {msg}"
         self.logs.append(entry)
+        if len(self.logs) > 150:
+            self.logs = self.logs[-150:]
         self.status_message = msg
         self.updated_at = datetime.now(timezone.utc).isoformat()
         self._persist_state()
