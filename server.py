@@ -1516,9 +1516,9 @@ def _read_profile_sizing_from_env() -> dict:
     except (ValueError, TypeError):
         pingpong_max_up_moves = 3
     try:
-        pingpong_window_sec = max(3, int(float(str(os.getenv("MM_PINGPONG_WINDOW_SEC", "15")).strip("'\" \t\r\n"))))
+        pingpong_window_sec = max(3, int(float(str(os.getenv("MM_PINGPONG_WINDOW_SEC", "45")).strip("'\" \t\r\n"))))
     except (ValueError, TypeError):
-        pingpong_window_sec = 15
+        pingpong_window_sec = 45
     try:
         pingpong_freeze_sec = max(5, int(float(str(os.getenv("MM_PINGPONG_FREEZE_SEC", "45")).strip("'\" \t\r\n"))))
     except (ValueError, TypeError):

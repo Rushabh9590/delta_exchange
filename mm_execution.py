@@ -2985,9 +2985,9 @@ class MMTradeCycle:
         except (TypeError, ValueError):
             max_moves = 3
         try:
-            window_sec = max(3.0, float(os.getenv("MM_PINGPONG_WINDOW_SEC", "15") or 15))
+            window_sec = max(3.0, float(os.getenv("MM_PINGPONG_WINDOW_SEC", "45") or 45))
         except (TypeError, ValueError):
-            window_sec = 15.0
+            window_sec = 45.0
         try:
             freeze_sec = max(5.0, float(os.getenv("MM_PINGPONG_FREEZE_SEC", "45") or 45))
         except (TypeError, ValueError):
@@ -3328,7 +3328,7 @@ class MMTradeCycle:
                                     self.buy_peg_status = "GUARD_PINGPONG_FREEZE"
                                 return
                             ts_list = [ts for ts in getattr(self, "_buy_up_move_timestamps", []) if (now - ts) <= pp_win]
-                            if len(ts_list) >= pp_max:
+                            if (len(ts_list) + 1) >= pp_max:
                                 self._pingpong_freeze_until = now + pp_freeze
                                 self._buy_up_move_timestamps = []
                                 self.buy_peg_status = "GUARD_PINGPONG_FREEZE"
