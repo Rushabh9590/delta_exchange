@@ -15,6 +15,8 @@ from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
+
+_PORTFOLIO_IO_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="PortfolioIO")
 from flask import Flask, jsonify, request, send_from_directory, make_response, send_file, Response
 
 # Suppress Werkzeug / Flask HTTP request access logging
@@ -664,15 +666,14 @@ def get_dashboard():
 
         ws_mgr = get_ws_manager()
 
-        # Concurrent Phase 1: Fetch Positions, Wallet, and Orders in parallel
-        with ThreadPoolExecutor(max_workers=3) as executor:
-            fut_pos = executor.submit(_fetch_positions)
-            fut_wal = executor.submit(_fetch_wallet)
-            fut_ord = executor.submit(_fetch_orders)
+        # Concurrent Phase 1: Fetch Positions, Wallet, and Orders in parallel (reusing shared pool)
+        fut_pos = _PORTFOLIO_IO_POOL.submit(_fetch_positions)
+        fut_wal = _PORTFOLIO_IO_POOL.submit(_fetch_wallet)
+        fut_ord = _PORTFOLIO_IO_POOL.submit(_fetch_orders)
 
-            raw_positions = fut_pos.result()
-            wallet_summary = fut_wal.result()
-            formatted_orders = fut_ord.result()
+        raw_positions = fut_pos.result()
+        wallet_summary = fut_wal.result()
+        formatted_orders = fut_ord.result()
 
         # Server timestamp: from live WebSocket BTC quote or high-res system clock
         delta_server_ts = time.time()
@@ -740,10 +741,9 @@ def get_dashboard():
                 except Exception:
                     return s, None
 
-            with ThreadPoolExecutor(max_workers=min(len(missing_symbols), 8)) as t_exec:
-                for s, t_obj in t_exec.map(_fetch_single_ticker, missing_symbols):
-                    if t_obj:
-                        tickers_map[s] = t_obj
+            for s, t_obj in _PORTFOLIO_IO_POOL.map(_fetch_single_ticker, missing_symbols):
+                if t_obj:
+                    tickers_map[s] = t_obj
 
         # Enrich active positions with metrics
         enriched_positions = []
@@ -1157,33 +1157,28 @@ def _compute_and_cache_mm_strikes(
     if underlying == "ALL":
         get_all_products(client)
         get_cached_bulk_tickers(client=client, max_age_seconds=min(2.0, max_cache_age))
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            fut_btc = executor.submit(
-                evaluate_mm_strikes,
-                underlying="BTC",
-                expiry=expiry,
-                min_bid_price=min_bid,
-                min_spread_ticks=min_ticks,
-                min_net_edge_pct=min_edge,
-                client=client,
-                check_alerts=False,
-                min_oi_value=min_oi_btc,
-                include_all=include_all,
-            )
-            fut_eth = executor.submit(
-                evaluate_mm_strikes,
-                underlying="ETH",
-                expiry=expiry,
-                min_bid_price=min_bid,
-                min_spread_ticks=min_ticks,
-                min_net_edge_pct=min_edge,
-                client=client,
-                check_alerts=False,
-                min_oi_value=min_oi_eth,
-                include_all=include_all,
-            )
-            btc_data = fut_btc.result()
-            eth_data = fut_eth.result()
+        btc_data = evaluate_mm_strikes(
+            underlying="BTC",
+            expiry=expiry,
+            min_bid_price=min_bid,
+            min_spread_ticks=min_ticks,
+            min_net_edge_pct=min_edge,
+            client=client,
+            check_alerts=False,
+            min_oi_value=min_oi_btc,
+            include_all=include_all,
+        )
+        eth_data = evaluate_mm_strikes(
+            underlying="ETH",
+            expiry=expiry,
+            min_bid_price=min_bid,
+            min_spread_ticks=min_ticks,
+            min_net_edge_pct=min_edge,
+            client=client,
+            check_alerts=False,
+            min_oi_value=min_oi_eth,
+            include_all=include_all,
+        )
 
         all_strikes = ((btc_data.get("all_strikes") or []) + (eth_data.get("all_strikes") or [])) if include_all else []
         qualified_strikes = (btc_data.get("qualified_strikes") or []) + (eth_data.get("qualified_strikes") or [])
