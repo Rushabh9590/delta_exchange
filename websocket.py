@@ -148,7 +148,31 @@ class DeltaWebSocketManager:
             msg_type = data.get("type") or data.get("channel") or data.get("name")
             symbol = data.get("symbol") or (f"{data.get('underlying_asset_symbol')}USD" if data.get("underlying_asset_symbol") else None)
 
-            if msg_type in ("v2/ticker", "ticker", "spot_price", "mark_price") and symbol:
+            if msg_type == "mark_price" and symbol:
+                mark_val = data.get("mark_price")
+                if mark_val is not None:
+                    try:
+                        m = float(mark_val)
+                    except (ValueError, TypeError):
+                        return
+                    cur = self.market_data.get(symbol)
+                    if cur is not None and cur.get("mark_price") == m and not self.on_tick:
+                        return
+                    with self._lock:
+                        if symbol not in self.market_data:
+                            self.market_data[symbol] = {}
+                        self.market_data[symbol]["mark_price"] = m
+                        if "spot_price" not in self.market_data[symbol]:
+                            self.market_data[symbol]["spot_price"] = m
+                        self.market_data[symbol]["timestamp"] = time.time()
+                    if self.on_tick:
+                        try:
+                            self.on_tick(symbol, self.market_data[symbol], data)
+                        except Exception:
+                            pass
+                return
+
+            if msg_type in ("v2/ticker", "ticker", "spot_price") and symbol:
                 with self._lock:
                     if symbol not in self.market_data:
                         self.market_data[symbol] = {}
@@ -291,6 +315,13 @@ class DeltaWebSocketManager:
                             ask_sz = float(raw_as)
                     except (ValueError, TypeError):
                         pass
+
+                    cur = self.market_data.get(target_sym)
+                    if cur is not None and not self.on_tick and (
+                        (bid is None or (cur.get("bid") == bid and cur.get("bid_size") == bid_sz))
+                        and (ask is None or (cur.get("ask") == ask and cur.get("ask_size") == ask_sz))
+                    ):
+                        return
 
                     with self._lock:
                         if target_sym not in self.market_data:

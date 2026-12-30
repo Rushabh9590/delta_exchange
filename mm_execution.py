@@ -2321,7 +2321,7 @@ class MMTradeCycle:
         - If additional lots fill on BUY, expands the active SELL exit order quantity.
         - When all lots are bought and sold, finishes with COMPLETED_PROFIT or COMPLETED_COST.
         """
-        poll_interval = 0.35
+        poll_interval = 0.5
         last_buy_poll = 0.0
         last_sell_poll = 0.0
 
@@ -3683,15 +3683,8 @@ class MMTradeCycle:
             return found
 
         # 2. If WS cache yielded no external competitor (e.g. L1 feed only holds our own order at top),
-        # query the L2 orderbook via REST to discover the next competitor ask (throttled at 0.5s).
-        now = time.time()
-        if now - getattr(self, "_last_l2_ask_fetch", 0.0) >= 0.5:
-            self._last_l2_ask_fetch = now
-            try:
-                ob = self.client.get_l2_orderbook(self.symbol)
-                self._cached_l2_asks = ob.get("sell", []) or ob.get("asks", []) or []
-            except Exception:
-                pass
+        # query the L2 orderbook via REST (shared & throttled at 2.5s to keep CPU/DNS low).
+        self._refresh_l2_cache(2.5)
 
         cached = getattr(self, "_cached_l2_asks", None)
         if cached:
@@ -3703,6 +3696,18 @@ class MMTradeCycle:
         if self.current_ask and self.sell_limit_price and abs(self.current_ask - self.sell_limit_price) >= (self.tick_size * 0.5):
             return self.current_ask
         return None
+
+    def _refresh_l2_cache(self, min_interval: float = 2.5):
+        """Fetches L2 orderbook once and caches both bids & asks for `min_interval` seconds."""
+        now = time.time()
+        if now - getattr(self, "_last_l2_fetch", 0.0) >= min_interval:
+            self._last_l2_fetch = now
+            try:
+                ob = self.client.get_l2_orderbook(self.symbol)
+                self._cached_l2_bids = ob.get("buy", []) or ob.get("bids", []) or []
+                self._cached_l2_asks = ob.get("sell", []) or ob.get("asks", []) or []
+            except Exception:
+                pass
 
     def get_external_best_bid(self) -> float | None:
         """
@@ -3751,15 +3756,8 @@ class MMTradeCycle:
             return found
 
         # 2. If WS cache yielded no external competitor (e.g. L1 feed only holds our own order at top),
-        # query the L2 orderbook via REST to discover the 2nd best competitor bid (throttled at 0.5s).
-        now = time.time()
-        if now - getattr(self, "_last_l2_bid_fetch", 0.0) >= 0.5:
-            self._last_l2_bid_fetch = now
-            try:
-                ob = self.client.get_l2_orderbook(self.symbol)
-                self._cached_l2_bids = ob.get("buy", []) or ob.get("bids", []) or []
-            except Exception:
-                pass
+        # query the L2 orderbook via REST (shared & throttled at 2.5s to keep CPU/DNS low).
+        self._refresh_l2_cache(2.5)
 
         cached = getattr(self, "_cached_l2_bids", None)
         if cached:
@@ -3781,7 +3779,7 @@ class MMTradeCycle:
           * If market drops below cost, anchors at Cost-to-Cost floor and waits for bounce.
         - Debounced at 350ms to prevent API churn.
         """
-        poll_interval = 0.35
+        poll_interval = 0.5
         last_logged_state = None
 
         try:
