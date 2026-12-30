@@ -4156,6 +4156,23 @@ class DeltaMMEngine:
 
         return active_list
 
+    def list_active_light(self) -> list[dict]:
+        """Lightweight summary of active cycles without copying logs or trade_fills."""
+        with self._lock:
+            return [
+                {
+                    "trade_id": c.trade_id,
+                    "symbol": c.symbol,
+                    "is_running": c.is_running,
+                    "state": c.state,
+                    "buy_peg_status": getattr(c, "buy_peg_status", None),
+                    "buy_filled_qty": int(getattr(c, "buy_filled_qty", 0) or 0),
+                    "sell_filled_qty": int(getattr(c, "sell_filled_qty", 0) or 0),
+                    "buy_unfilled_qty": int(getattr(c, "buy_unfilled_qty", 0) or 0),
+                }
+                for c in list(self.active_cycles.values())
+            ]
+
     def upload_price(self, trade_id: str, new_price: float, side: str = None) -> dict:
         cycle = self.get_cycle(trade_id)
         if not cycle:

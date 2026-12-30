@@ -2127,22 +2127,8 @@ def _auto_trade_worker():
             min_oi_eth = float(filters.get("min_oi_eth", 800.0) or 0.0)
             acct = str(filters.get("account", "sub") or "sub").lower()
 
-            browser_active = (time.time() - _LAST_MM_HTTP_REQ_TS) < 10.0
-            _, scan_data = _compute_and_cache_mm_strikes(
-                underlying=underlying,
-                expiry=None,
-                min_bid=min_bid,
-                min_ticks=min_ticks,
-                min_edge=min_edge,
-                min_oi_btc=min_oi_btc,
-                min_oi_eth=min_oi_eth,
-                max_cache_age=3.0,
-                include_all=browser_active,
-            )
-            qualified_list = (scan_data or {}).get("qualified_strikes") or []
-
             now_ts = time.time()
-            active_trades = mm_engine.list_active() or []
+            active_trades = mm_engine.list_active_light() or []
             running_trades = [
                 t for t in active_trades
                 if t.get("is_running") and t.get("state") not in ("COMPLETED_PROFIT", "COMPLETED_COST", "CANCELLED", "ERROR")
@@ -2186,12 +2172,14 @@ def _auto_trade_worker():
                     if oldest_tid:
                         paused_action_target = (oldest_tid, *eligible_paused[oldest_tid])
 
+            freed_slot = False
             if paused_action_target:
                 tid, t_obj, is_zero_fill = paused_action_target
                 sym_p = str(t_obj.get("symbol") or "").upper()
                 try:
                     if is_zero_fill:
                         mm_engine.cancel_trade(tid, market_close=False)
+                        freed_slot = True
                         print(f"[AUTO TRADE] Cancelled 0-fill paused trade {tid} ({sym_p}) after {paused_cancel_sec}s full-slot timeout to free slot.", flush=True)
                     else:
                         mm_engine.stop_buying(tid)
@@ -2202,6 +2190,26 @@ def _auto_trade_worker():
                     _AUTO_TRADE_STATE["paused_full_since"].pop(tid, None)
                     if sym_p:
                         _AUTO_TRADE_STATE["cooldown_until"][sym_p] = time.time() + cooldown_secs
+
+            # Skip full option-chain scan when all concurrent slots are full
+            if len(running_trades) >= max_conc and not freed_slot:
+                with _AUTO_TRADE_LOCK:
+                    _AUTO_TRADE_STATE["qualified_since"].clear()
+                time.sleep(2.5)
+                continue
+
+            _, scan_data = _compute_and_cache_mm_strikes(
+                underlying=underlying,
+                expiry=None,
+                min_bid=min_bid,
+                min_ticks=min_ticks,
+                min_edge=min_edge,
+                min_oi_btc=min_oi_btc,
+                min_oi_eth=min_oi_eth,
+                max_cache_age=3.0,
+                include_all=False,
+            )
+            qualified_list = (scan_data or {}).get("qualified_strikes") or []
 
             # Map currently qualified eligible strikes
             qualified_map = {}
@@ -2320,7 +2328,7 @@ def get_auto_trade_status():
         } if (enabled and paused_cancel_sec > 0) else {}
         last_err = _AUTO_TRADE_STATE.get("last_error")
 
-    active_trades = mm_engine.list_active() or []
+    active_trades = mm_engine.list_active_light() or []
     active_count = sum(
         1 for t in active_trades
         if t.get("is_running") and t.get("state") not in ("COMPLETED_PROFIT", "COMPLETED_COST", "CANCELLED", "ERROR")
