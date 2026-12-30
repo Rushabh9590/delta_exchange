@@ -559,10 +559,10 @@
           <div class="section-header">
             <div class="section-title-group">
               <span class="section-title">Executed Fill History</span>
-              <span class="section-count" id="tableFillsCount">0 Fills</span>
+              <span class="count-pill" id="tableFillsCount">0 Fills</span>
             </div>
 
-            <div class="controls-bar">
+            <div class="filter-toolbar">
               <div class="search-box">
                 <svg viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="11" cy="11" r="8"></circle>
@@ -572,21 +572,21 @@
                   oninput="filterFillHistory(this.value)" />
               </div>
 
-              <div class="filter-pills">
-                <button class="filter-pill active" id="fillFilterAll" onclick="setFillSideFilter('all')">All</button>
-                <button class="filter-pill" id="fillFilterBuy" onclick="setFillSideFilter('buy')">Buy</button>
-                <button class="filter-pill" id="fillFilterSell" onclick="setFillSideFilter('sell')">Sell</button>
+              <div class="filter-tabs">
+                <button type="button" class="tab-btn active" id="fillFilterAll" onclick="setFillSideFilter('all')">All</button>
+                <button type="button" class="tab-btn" id="fillFilterBuy" onclick="setFillSideFilter('buy')">Buy</button>
+                <button type="button" class="tab-btn" id="fillFilterSell" onclick="setFillSideFilter('sell')">Sell</button>
               </div>
 
-              <button type="button" class="btn-refresh" onclick="fetchFillHistory(false)" title="Refresh Fill History"
-                style="padding: 6px 12px; font-size: 0.78rem; border-radius: 6px; border: 1px solid rgba(56, 189, 248, 0.35); background: rgba(56, 189, 248, 0.12); color: #38bdf8; cursor: pointer; font-weight: 700;">
+              <button type="button" onclick="fetchFillHistory(false)" title="Refresh Fill History"
+                style="padding: 6px 12px; font-size: 0.78rem; border-radius: 6px; font-weight: 700; cursor: pointer; background: rgba(56, 189, 248, 0.14); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35);">
                 🔄 Refresh
               </button>
             </div>
           </div>
 
-          <div class="table-wrapper">
-            <table class="positions-table">
+          <div class="table-responsive">
+            <table>
               <thead>
                 <tr>
                   <th style="text-align: left;">Time (IST)</th>

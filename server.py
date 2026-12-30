@@ -3230,7 +3230,15 @@ def get_fill_history():
 
         client = get_client(account=acct)
         res = client.request("GET", "/v2/fills", query={"page_size": page_size}, auth=True)
-        raw_fills = res.get("result", []) if isinstance(res, dict) else (res if isinstance(res, list) else [])
+        if hasattr(res, "json"):
+            payload = res.json() if res.status_code == 200 else {}
+            raw_fills = payload.get("result", []) if isinstance(payload, dict) else []
+        elif isinstance(res, dict):
+            raw_fills = res.get("result", [])
+        elif isinstance(res, list):
+            raw_fills = res
+        else:
+            raw_fills = []
 
         formatted = []
         for f in raw_fills:
