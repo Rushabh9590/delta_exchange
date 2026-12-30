@@ -1368,6 +1368,39 @@
             </div>
           </div>
 
+          <!-- Ping-Pong Freeze (Anti-Peg-War Guard) -->
+          <div
+            style="background: rgba(56, 189, 248, 0.06); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 10px; padding: 14px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;">
+              <label for="profilePingPongEnabled"
+                style="font-size: 0.82rem; color: #38bdf8; font-weight: 700; display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                <input type="checkbox" id="profilePingPongEnabled" checked
+                  style="width: 16px; height: 16px; accent-color: #38bdf8; cursor: pointer;" />
+                <span>🧊 Ping-Pong Freeze (Anti-Peg-War Guard)</span>
+              </label>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
+              <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; padding: 8px;">
+                <label style="font-size: 0.68rem; color: #38bdf8; font-weight: 700; display: block; margin-bottom: 4px;">Max UP Moves:</label>
+                <input type="number" min="2" max="20" id="profilePingPongMaxMoves" value="3"
+                  style="width: 100%; background: #0b0e14; border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 6px; padding: 5px 8px; color: #38bdf8; font-weight: 700; font-family: monospace; font-size: 0.95rem;" />
+              </div>
+              <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; padding: 8px;">
+                <label style="font-size: 0.68rem; color: #94a3b8; font-weight: 700; display: block; margin-bottom: 4px;">Within (Sec):</label>
+                <input type="number" min="3" max="120" id="profilePingPongWindowSec" value="15"
+                  style="width: 100%; background: #0b0e14; border: 1px solid rgba(148, 163, 184, 0.4); border-radius: 6px; padding: 5px 8px; color: #e2e8f0; font-weight: 700; font-family: monospace; font-size: 0.95rem;" />
+              </div>
+              <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; padding: 8px;">
+                <label style="font-size: 0.68rem; color: #fbbf24; font-weight: 700; display: block; margin-bottom: 4px;">Freeze UP (Sec):</label>
+                <input type="number" min="5" max="300" id="profilePingPongFreezeSec" value="45"
+                  style="width: 100%; background: #0b0e14; border: 1px solid rgba(251, 191, 36, 0.4); border-radius: 6px; padding: 5px 8px; color: #fbbf24; font-weight: 700; font-family: monospace; font-size: 0.95rem;" />
+              </div>
+            </div>
+            <div style="font-size: 0.7rem; color: #94a3b8; margin-top: 6px; line-height: 1.4;">
+              If a rival algo outbids you <strong>Max UP Moves</strong> times within <strong>Within (Sec)</strong>, freezes upward BUY chasing for <strong>Freeze UP (Sec)</strong> (stepping DOWN still works).
+            </div>
+          </div>
+
           <!-- Auto Trade Mode Settings -->
           <div
             style="background: rgba(16, 185, 129, 0.06); border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 10px; padding: 14px;">
@@ -2213,7 +2246,7 @@
   <script src="/static/js/multileg.js?v=3.4.1"></script>
   <script src="/static/js/option_order_modal.js?v=3.7.0"></script>
   <script src="/static/js/optionchain.js?v=3.7.1"></script>
-  <script src="/static/js/mm_strikes.js?v=4.7.9"></script>
+  <script src="/static/js/mm_strikes.js?v=4.8.0"></script>
   <script src="/static/js/app.js?v=4.6.0"></script>
 </body>
 

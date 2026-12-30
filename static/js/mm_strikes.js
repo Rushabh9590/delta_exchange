@@ -1885,6 +1885,8 @@ function renderActiveMmTrades(trades) {
         cardClass += ' paused-guard';
       } else if (t.buy_peg_status === 'GUARD_SPREAD_COLLAPSED') {
         stateBadge = `<span class="mm-trade-badge" style="background: rgba(245, 158, 11, 0.25); color: #f59e0b; border: 1px solid #f59e0b;" title="Minimum Spread Guard: Remaining spread is too narrow. Chasing blocked to protect capital.">🛡️ SPREAD GUARD: HOLDING @ $${t.buy_limit_price || '--'}</span>`;
+      } else if (t.buy_peg_status === 'GUARD_PINGPONG_FREEZE') {
+        stateBadge = `<span class="mm-trade-badge" style="background: rgba(56, 189, 248, 0.22); color: #38bdf8; border: 1px solid #38bdf8;" title="Ping-Pong Freeze: Rival peg algo detected. Holding BUY price without chasing UP.">🧊 PING-PONG FREEZE @ $${t.buy_limit_price || '--'}</span>`;
       } else if (t.buy_peg_status === 'GUARD_MAX_ENTRY_REACHED') {
         stateBadge = `<span class="mm-trade-badge" style="background: rgba(56, 189, 248, 0.25); color: #38bdf8; border: 1px solid #38bdf8;" title="Max Entry Ceiling Guard: Capped at safe entry limit.">🛡️ CHASE CAP: $${t.buy_limit_price || '--'}</span>`;
       } else {
@@ -2754,6 +2756,14 @@ function _applyAutoSettingsToInputs(src) {
   if (inpAutoCd && src.auto_cooldown_seconds !== undefined) inpAutoCd.value = src.auto_cooldown_seconds;
   if (inpAutoPausedCancel && src.auto_paused_cancel_sec !== undefined) inpAutoPausedCancel.value = src.auto_paused_cancel_sec;
   if (chkAutoStopPartial) chkAutoStopPartial.checked = src.auto_paused_stop_partial === true;
+  const chkPp = document.getElementById('profilePingPongEnabled');
+  const inpPpMax = document.getElementById('profilePingPongMaxMoves');
+  const inpPpWin = document.getElementById('profilePingPongWindowSec');
+  const inpPpFreeze = document.getElementById('profilePingPongFreezeSec');
+  if (chkPp) chkPp.checked = src.pingpong_enabled !== false;
+  if (inpPpMax && src.pingpong_max_up_moves !== undefined) inpPpMax.value = src.pingpong_max_up_moves;
+  if (inpPpWin && src.pingpong_window_sec !== undefined) inpPpWin.value = src.pingpong_window_sec;
+  if (inpPpFreeze && src.pingpong_freeze_sec !== undefined) inpPpFreeze.value = src.pingpong_freeze_sec;
 }
 
 function onProfileAutoSizingModeChange() {
@@ -2898,6 +2908,10 @@ async function saveProfileSettingsFromModal() {
   const autoCooldownSec = Math.max(0, parseInt(document.getElementById('profileAutoCooldownSec')?.value ?? '60'));
   const autoPausedCancelSec = Math.max(0, parseInt(document.getElementById('profileAutoPausedCancelSec')?.value ?? '180'));
   const autoPausedStopPartial = document.getElementById('profileAutoPausedStopPartial')?.checked === true;
+  const pingpongEnabled = document.getElementById('profilePingPongEnabled')?.checked !== false;
+  const pingpongMaxMoves = Math.max(2, parseInt(document.getElementById('profilePingPongMaxMoves')?.value || '3'));
+  const pingpongWindowSec = Math.max(3, parseInt(document.getElementById('profilePingPongWindowSec')?.value || '15'));
+  const pingpongFreezeSec = Math.max(5, parseInt(document.getElementById('profilePingPongFreezeSec')?.value || '45'));
 
   const token = document.getElementById('tgModalBotToken')?.value.trim();
   const chatId = document.getElementById('tgModalChatId')?.value.trim();
@@ -2930,6 +2944,10 @@ async function saveProfileSettingsFromModal() {
       auto_cooldown_seconds: autoCooldownSec,
       auto_paused_cancel_sec: autoPausedCancelSec,
       auto_paused_stop_partial: autoPausedStopPartial,
+      pingpong_enabled: pingpongEnabled,
+      pingpong_max_up_moves: pingpongMaxMoves,
+      pingpong_window_sec: pingpongWindowSec,
+      pingpong_freeze_sec: pingpongFreezeSec,
       bot_token: token,
       chat_id: chatId,
       notify_secs: sec,

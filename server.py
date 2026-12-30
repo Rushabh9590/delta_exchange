@@ -1509,6 +1509,21 @@ def _read_profile_sizing_from_env() -> dict:
     raw_auto_stop_partial = str(os.getenv("MM_AUTO_PAUSED_STOP_PARTIAL", "false")).strip("'\" \t\r\n").lower()
     auto_paused_stop_partial = raw_auto_stop_partial in ("true", "1", "yes", "on")
 
+    raw_pp_en = str(os.getenv("MM_PINGPONG_ENABLED", "true")).strip("'\" \t\r\n").lower()
+    pingpong_enabled = raw_pp_en in ("true", "1", "yes", "on")
+    try:
+        pingpong_max_up_moves = max(2, int(float(str(os.getenv("MM_PINGPONG_MAX_UP_MOVES", "3")).strip("'\" \t\r\n"))))
+    except (ValueError, TypeError):
+        pingpong_max_up_moves = 3
+    try:
+        pingpong_window_sec = max(3, int(float(str(os.getenv("MM_PINGPONG_WINDOW_SEC", "15")).strip("'\" \t\r\n"))))
+    except (ValueError, TypeError):
+        pingpong_window_sec = 15
+    try:
+        pingpong_freeze_sec = max(5, int(float(str(os.getenv("MM_PINGPONG_FREEZE_SEC", "45")).strip("'\" \t\r\n"))))
+    except (ValueError, TypeError):
+        pingpong_freeze_sec = 45
+
     return {
         "lot_size_btc": lot_btc,
         "lot_size_eth": lot_eth,
@@ -1533,6 +1548,10 @@ def _read_profile_sizing_from_env() -> dict:
         "auto_cooldown_seconds": auto_cooldown_seconds,
         "auto_paused_cancel_sec": auto_paused_cancel_sec,
         "auto_paused_stop_partial": auto_paused_stop_partial,
+        "pingpong_enabled": pingpong_enabled,
+        "pingpong_max_up_moves": pingpong_max_up_moves,
+        "pingpong_window_sec": pingpong_window_sec,
+        "pingpong_freeze_sec": pingpong_freeze_sec,
     }
 
 
@@ -1592,6 +1611,10 @@ def update_profile_settings():
         auto_cooldown_seconds = data.get("auto_cooldown_seconds")
         auto_paused_cancel_sec = data.get("auto_paused_cancel_sec")
         auto_paused_stop_partial = data.get("auto_paused_stop_partial")
+        pingpong_enabled = data.get("pingpong_enabled")
+        pingpong_max_up_moves = data.get("pingpong_max_up_moves")
+        pingpong_window_sec = data.get("pingpong_window_sec")
+        pingpong_freeze_sec = data.get("pingpong_freeze_sec")
         
         if lot_btc is not None:
             try:
@@ -1744,6 +1767,9 @@ def update_profile_settings():
             ("MM_AUTO_MAX_CONCURRENT", auto_max_concurrent, False, 1),
             ("MM_AUTO_COOLDOWN_SECONDS", auto_cooldown_seconds, False, 0),
             ("MM_AUTO_PAUSED_CANCEL_SEC", auto_paused_cancel_sec, False, 0),
+            ("MM_PINGPONG_MAX_UP_MOVES", pingpong_max_up_moves, False, 2),
+            ("MM_PINGPONG_WINDOW_SEC", pingpong_window_sec, False, 3),
+            ("MM_PINGPONG_FREEZE_SEC", pingpong_freeze_sec, False, 5),
         ]:
             if raw_val is not None:
                 try:
@@ -1763,6 +1789,14 @@ def update_profile_settings():
             except TypeError:
                 set_key(env_file, "MM_AUTO_PAUSED_STOP_PARTIAL", sp_str)
             os.environ["MM_AUTO_PAUSED_STOP_PARTIAL"] = sp_str
+
+        if pingpong_enabled is not None:
+            pp_str = "true" if str(pingpong_enabled).strip().lower() in ("true", "1", "yes", "on") else "false"
+            try:
+                set_key(env_file, "MM_PINGPONG_ENABLED", pp_str, quote_mode="never")
+            except TypeError:
+                set_key(env_file, "MM_PINGPONG_ENABLED", pp_str)
+            os.environ["MM_PINGPONG_ENABLED"] = pp_str
 
         # Update Telegram settings if provided
         tg_updated = save_telegram_config(

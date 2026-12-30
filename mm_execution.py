@@ -311,6 +311,8 @@ class MMTradeCycle:
         self._spot_guard_until = 0.0
         self._buy_paused_low_edge = False
         self._last_edge_guard_action_ts = 0.0
+        self._buy_up_move_timestamps = []
+        self._pingpong_freeze_until = 0.0
         self.realized_pnl = 0.0
         self.unrealized_pnl = 0.0
         self.trade_fills = []
@@ -2976,6 +2978,22 @@ class MMTradeCycle:
             resume_ticks = max(pause_ticks, 8.0)
         return enabled, pause_ticks, resume_ticks
 
+    def _get_pingpong_config(self) -> tuple[bool, int, float, float]:
+        enabled = str(os.getenv("MM_PINGPONG_ENABLED", "true")).strip("'\" \t\r\n").lower() in ("true", "1", "yes", "on")
+        try:
+            max_moves = max(2, int(float(os.getenv("MM_PINGPONG_MAX_UP_MOVES", "3") or 3)))
+        except (TypeError, ValueError):
+            max_moves = 3
+        try:
+            window_sec = max(3.0, float(os.getenv("MM_PINGPONG_WINDOW_SEC", "15") or 15))
+        except (TypeError, ValueError):
+            window_sec = 15.0
+        try:
+            freeze_sec = max(5.0, float(os.getenv("MM_PINGPONG_FREEZE_SEC", "45") or 45))
+        except (TypeError, ValueError):
+            freeze_sec = 45.0
+        return enabled, max_moves, window_sec, freeze_sec
+
     def _compute_live_edge_pct(self, comp_bid: float | None, comp_ask: float | None) -> float | None:
         if not comp_bid or not comp_ask or comp_bid <= 0 or comp_ask <= comp_bid:
             return None
@@ -3275,6 +3293,25 @@ class MMTradeCycle:
 
             if ideal_buy > 0 and abs(ideal_buy - self.buy_limit_price) >= (self.tick_size * 0.99):
                 if now - self.last_edit_time >= self.edit_debounce_sec:
+                    if ideal_buy > self.buy_limit_price:
+                        pp_en, pp_max, pp_win, pp_freeze = self._get_pingpong_config()
+                        if pp_en:
+                            if now < getattr(self, "_pingpong_freeze_until", 0.0):
+                                if self.buy_peg_status != "GUARD_PINGPONG_FREEZE":
+                                    self.buy_peg_status = "GUARD_PINGPONG_FREEZE"
+                                return
+                            ts_list = [ts for ts in getattr(self, "_buy_up_move_timestamps", []) if (now - ts) <= pp_win]
+                            if len(ts_list) >= pp_max:
+                                self._pingpong_freeze_until = now + pp_freeze
+                                self._buy_up_move_timestamps = []
+                                self.buy_peg_status = "GUARD_PINGPONG_FREEZE"
+                                self.log(
+                                    f"[PING-PONG FREEZE] Detected {pp_max} UP chases within {pp_win:.0f}s (rival peg algo). "
+                                    f"Freezing BUY UP chasing for {pp_freeze:.0f}s @ {self.buy_limit_price}!"
+                                )
+                                return
+                            ts_list.append(now)
+                            self._buy_up_move_timestamps = ts_list
                     self.last_edit_time = now
                     if ideal_buy > self.buy_limit_price:
                         self.buy_peg_status = f"FLOATING_UP_{ideal_buy}"
