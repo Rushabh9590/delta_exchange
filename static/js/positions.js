@@ -376,34 +376,139 @@ async function squareOffPosition(productId, symbol) {
 
 let currentLiveOrders = [];
 let currentOrderFilter = 'all';
+let currentLiveFills = [];
+let currentFillSideFilter = 'all';
+let currentFillSearch = '';
 let currentLMSubTab = 'positions';
 let inlineEditingOrders = {}; // orderId -> { qty: boolean, price: boolean }
 
 /**
- * Switches between 'positions' and 'orders' sub-tabs
+ * Switches between 'positions', 'orders', and 'fills' sub-tabs
  */
 function switchLiveManagerSubTab(tab) {
   currentLMSubTab = tab;
   const btnPositions = document.getElementById('btnSubnavPositions');
   const btnOrders = document.getElementById('btnSubnavOrders');
+  const btnFills = document.getElementById('btnSubnavFills');
   const panelPositions = document.getElementById('panelPositions');
   const panelOrders = document.getElementById('panelOpenOrders');
+  const panelFills = document.getElementById('panelFillHistory');
+
+  if (btnPositions) btnPositions.classList.toggle('active', tab === 'positions');
+  if (btnOrders) btnOrders.classList.toggle('active', tab === 'orders');
+  if (btnFills) btnFills.classList.toggle('active', tab === 'fills');
+  if (panelPositions) panelPositions.style.display = tab === 'positions' ? 'block' : 'none';
+  if (panelOrders) panelOrders.style.display = tab === 'orders' ? 'block' : 'none';
+  if (panelFills) panelFills.style.display = tab === 'fills' ? 'block' : 'none';
 
   if (tab === 'orders') {
-    if (btnPositions) btnPositions.classList.remove('active');
-    if (btnOrders) btnOrders.classList.add('active');
-    if (panelPositions) panelPositions.style.display = 'none';
-    if (panelOrders) panelOrders.style.display = 'block';
     renderOpenOrdersTable();
     fetchLiveOrders(true);
+  } else if (tab === 'fills') {
+    renderFillHistoryTable();
+    fetchFillHistory(true);
   } else {
-    if (btnOrders) btnOrders.classList.remove('active');
-    if (btnPositions) btnPositions.classList.add('active');
-    if (panelOrders) panelOrders.style.display = 'none';
-    if (panelPositions) panelPositions.style.display = 'block';
     renderPositionsTable();
   }
 }
+
+function _formatFillTimeIst(isoStr) {
+  if (!isoStr) return '--';
+  const d = new Date(isoStr);
+  if (isNaN(d.getTime())) return String(isoStr).slice(0, 19);
+  return d.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true
+  });
+}
+
+async function fetchFillHistory(silent = false) {
+  try {
+    const activeAcct = (window.currentActiveAccount || 'sub').toLowerCase();
+    const data = await ApiService.getFillHistory(activeAcct, 100);
+    if (data && data.success && Array.isArray(data.fills)) {
+      currentLiveFills = data.fills;
+    } else {
+      currentLiveFills = [];
+    }
+    const badge = document.getElementById('lmFillsCountBadge');
+    if (badge) badge.textContent = currentLiveFills.length;
+    const tableCount = document.getElementById('tableFillsCount');
+    if (tableCount) tableCount.textContent = `${currentLiveFills.length} Fills`;
+    renderFillHistoryTable();
+  } catch (err) {
+    if (!silent) console.warn('[fetchFillHistory] Error:', err);
+  }
+}
+window.fetchFillHistory = fetchFillHistory;
+
+function filterFillHistory(val) {
+  currentFillSearch = (val || '').trim().toLowerCase();
+  renderFillHistoryTable();
+}
+window.filterFillHistory = filterFillHistory;
+
+function setFillSideFilter(side) {
+  currentFillSideFilter = side || 'all';
+  document.getElementById('fillFilterAll')?.classList.toggle('active', currentFillSideFilter === 'all');
+  document.getElementById('fillFilterBuy')?.classList.toggle('active', currentFillSideFilter === 'buy');
+  document.getElementById('fillFilterSell')?.classList.toggle('active', currentFillSideFilter === 'sell');
+  renderFillHistoryTable();
+}
+window.setFillSideFilter = setFillSideFilter;
+
+function renderFillHistoryTable() {
+  const tbody = document.getElementById('fillsTbody');
+  const emptyState = document.getElementById('emptyFillsState');
+  if (!tbody) return;
+
+  const filtered = (currentLiveFills || []).filter(f => {
+    if (currentFillSideFilter !== 'all' && (f.side || '').toLowerCase() !== currentFillSideFilter) return false;
+    if (currentFillSearch) {
+      const hay = `${f.symbol || ''} ${f.order_id || ''} ${f.id || ''}`.toLowerCase();
+      if (!hay.includes(currentFillSearch)) return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = '';
+    if (emptyState) emptyState.style.display = 'flex';
+    return;
+  }
+  if (emptyState) emptyState.style.display = 'none';
+
+  tbody.innerHTML = filtered.map(f => {
+    const isBuy = (f.side || '').toLowerCase() === 'buy';
+    const sideBadge = isBuy
+      ? `<span class="badge-side badge-long">▲ BUY</span>`
+      : `<span class="badge-side badge-short">▼ SELL</span>`;
+    const isMaker = (f.role || '').toLowerCase() === 'maker';
+    const roleBadge = isMaker
+      ? `<span style="background:rgba(16,185,129,0.16); color:#34d399; border:1px solid rgba(16,185,129,0.35); padding:2px 7px; border-radius:4px; font-size:0.7rem; font-weight:700;">MAKER</span>`
+      : `<span style="background:rgba(245,158,11,0.16); color:#fbbf24; border:1px solid rgba(245,158,11,0.35); padding:2px 7px; border-radius:4px; font-size:0.7rem; font-weight:700;">TAKER</span>`;
+    const comm = Number(f.commission || 0);
+    const price = Number(f.price || 0);
+    return `
+      <tr>
+        <td style="text-align:left; font-size:0.78rem; color:#94a3b8; white-space:nowrap;">${_formatFillTimeIst(f.created_at)}</td>
+        <td style="text-align:left; font-weight:700; color:#e2e8f0; font-family:monospace;">${f.symbol || '--'}</td>
+        <td style="text-align:center;">${sideBadge}</td>
+        <td style="text-align:center;">${roleBadge}</td>
+        <td style="text-align:right; font-family:monospace; font-weight:700;">${f.size || 0}</td>
+        <td style="text-align:right; font-family:monospace; color:#38bdf8; font-weight:700;">$${price.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}</td>
+        <td style="text-align:right; font-family:monospace; color:#94a3b8;">$${comm.toFixed(5)}</td>
+        <td style="text-align:right; font-family:monospace; color:#cbd5e1;">#${f.order_id || '--'}</td>
+      </tr>
+    `;
+  }).join('');
+}
+window.renderFillHistoryTable = renderFillHistoryTable;
 
 /**
  * Fetches all live/open orders from Delta Exchange via API

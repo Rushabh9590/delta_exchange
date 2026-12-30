@@ -252,6 +252,15 @@ const ApiService = {
   },
 
   /**
+   * Fetches executed fill history from Delta Exchange
+   */
+  async getFillHistory(account, pageSize = 100) {
+    const acct = (account || window.currentActiveAccount || 'sub').toLowerCase();
+    const res = await fetch(`/api/orders/fills?account=${encodeURIComponent(acct)}&page_size=${pageSize}`);
+    return await res.json();
+  },
+
+  /**
    * Cancels a single live open order
    */
   async cancelLiveOrder(orderId, productId, account) {

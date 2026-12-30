@@ -3215,6 +3215,53 @@ def get_live_open_orders():
         return jsonify({"success": False, "error": str(e), "orders": []}), 500
 
 
+@app.route("/api/orders/fills", methods=["GET"])
+def get_fill_history():
+    """
+    Returns recent executed fill history from Delta Exchange (/v2/fills)
+    for the active account.
+    """
+    try:
+        acct = (request.args.get("account") or os.getenv("ACTIVE_ACCOUNT") or "sub").strip().lower()
+        try:
+            page_size = min(200, max(10, int(request.args.get("page_size") or 100)))
+        except (ValueError, TypeError):
+            page_size = 100
+
+        client = get_client(account=acct)
+        res = client.request("GET", "/v2/fills", query={"page_size": page_size}, auth=True)
+        raw_fills = res.get("result", []) if isinstance(res, dict) else (res if isinstance(res, list) else [])
+
+        formatted = []
+        for f in raw_fills:
+            if not isinstance(f, dict):
+                continue
+            meta = f.get("meta_data") if isinstance(f.get("meta_data"), dict) else {}
+            formatted.append({
+                "id": f.get("id"),
+                "order_id": f.get("order_id"),
+                "product_id": f.get("product_id"),
+                "symbol": str(f.get("product_symbol") or f.get("symbol") or "").upper(),
+                "side": str(f.get("side") or "").lower(),
+                "size": f.get("size") or 0,
+                "price": float(f.get("price") or 0.0),
+                "role": str(f.get("role") or meta.get("role") or "taker").lower(),
+                "fill_type": str(f.get("fill_type") or "normal").lower(),
+                "commission": float(f.get("commission") or 0.0),
+                "created_at": f.get("created_at") or "",
+            })
+
+        return jsonify({
+            "success": True,
+            "account": acct,
+            "count": len(formatted),
+            "fills": formatted,
+        })
+    except Exception as e:
+        print(f"[API ERROR /api/orders/fills] {e}", flush=True)
+        return jsonify({"success": False, "error": str(e), "fills": []}), 500
+
+
 @app.route("/api/orders/cancel", methods=["POST"])
 def cancel_live_order():
     """
