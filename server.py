@@ -1524,6 +1524,9 @@ def _read_profile_sizing_from_env() -> dict:
     except (ValueError, TypeError):
         pingpong_freeze_sec = 45
 
+    raw_pp_drop = str(os.getenv("MM_PINGPONG_DROP_SECOND_BID", "true")).strip("'\" \t\r\n").lower()
+    pingpong_drop_second_bid = raw_pp_drop in ("true", "1", "yes", "on")
+
     return {
         "lot_size_btc": lot_btc,
         "lot_size_eth": lot_eth,
@@ -1552,6 +1555,7 @@ def _read_profile_sizing_from_env() -> dict:
         "pingpong_max_up_moves": pingpong_max_up_moves,
         "pingpong_window_sec": pingpong_window_sec,
         "pingpong_freeze_sec": pingpong_freeze_sec,
+        "pingpong_drop_second_bid": pingpong_drop_second_bid,
     }
 
 
@@ -1615,6 +1619,7 @@ def update_profile_settings():
         pingpong_max_up_moves = data.get("pingpong_max_up_moves")
         pingpong_window_sec = data.get("pingpong_window_sec")
         pingpong_freeze_sec = data.get("pingpong_freeze_sec")
+        pingpong_drop_second_bid = data.get("pingpong_drop_second_bid")
         
         if lot_btc is not None:
             try:
@@ -1797,6 +1802,14 @@ def update_profile_settings():
             except TypeError:
                 set_key(env_file, "MM_PINGPONG_ENABLED", pp_str)
             os.environ["MM_PINGPONG_ENABLED"] = pp_str
+
+        if pingpong_drop_second_bid is not None:
+            ppd_str = "true" if str(pingpong_drop_second_bid).strip().lower() in ("true", "1", "yes", "on") else "false"
+            try:
+                set_key(env_file, "MM_PINGPONG_DROP_SECOND_BID", ppd_str, quote_mode="never")
+            except TypeError:
+                set_key(env_file, "MM_PINGPONG_DROP_SECOND_BID", ppd_str)
+            os.environ["MM_PINGPONG_DROP_SECOND_BID"] = ppd_str
 
         # Update Telegram settings if provided
         tg_updated = save_telegram_config(

@@ -2994,6 +2994,33 @@ class MMTradeCycle:
             freeze_sec = 45.0
         return enabled, max_moves, window_sec, freeze_sec
 
+    def _is_pingpong_drop_second_bid_enabled(self) -> bool:
+        return str(os.getenv("MM_PINGPONG_DROP_SECOND_BID", "true")).strip("'\" \t\r\n").lower() in ("true", "1", "yes", "on")
+
+    def _get_second_best_external_bid(self, top_comp_bid: float | None) -> float | None:
+        """Finds the 2nd best external bid (below #1 rival and our own order) from L2 orderbook."""
+        try:
+            ob = self.client.get_l2_orderbook(self.symbol)
+            buy_levels = ob.get("buy", []) or ob.get("bids", []) or []
+        except Exception:
+            return None
+        tol = self.tick_size * 0.5
+        best_second = None
+        for lvl in buy_levels:
+            try:
+                p = float(lvl.get("price") if isinstance(lvl, dict) else lvl[0])
+            except Exception:
+                continue
+            if p <= 0:
+                continue
+            if self.buy_limit_price and abs(p - self.buy_limit_price) < tol:
+                continue
+            if top_comp_bid and p >= (top_comp_bid - tol):
+                continue
+            if best_second is None or p > best_second:
+                best_second = p
+        return best_second
+
     def _compute_live_edge_pct(self, comp_bid: float | None, comp_ask: float | None) -> float | None:
         if not comp_bid or not comp_ask or comp_bid <= 0 or comp_ask <= comp_bid:
             return None
@@ -3309,6 +3336,26 @@ class MMTradeCycle:
                                     f"[PING-PONG FREEZE] Detected {pp_max} UP chases within {pp_win:.0f}s (rival peg algo). "
                                     f"Freezing BUY UP chasing for {pp_freeze:.0f}s @ {self.buy_limit_price}!"
                                 )
+                                if self._is_pingpong_drop_second_bid_enabled() and not is_manual_buy:
+                                    second_bid = self._get_second_best_external_bid(comp_bid)
+                                    if second_bid and second_bid > 0:
+                                        retreat_px = align_price(second_bid + self.tick_size, self.tick_size)
+                                        if retreat_px > 0 and retreat_px < self.buy_limit_price:
+                                            self.last_edit_time = now
+                                            old_px = self.buy_limit_price
+                                            if getattr(self, "sizing_mode", "fixed_lot") == "fixed_amount":
+                                                new_total = self.compute_fixed_amount_total_buy_lots(retreat_px)
+                                                if new_total > self.buy_filled_qty and new_total != self.total_size:
+                                                    self.total_size = new_total
+                                                    self.buy_placed_qty = new_total
+                                                    self.buy_unfilled_qty = max(0, new_total - self.buy_filled_qty)
+                                                    if self.buy_filled_qty == 0:
+                                                        self.size = new_total
+                                            self.log(
+                                                f"[PING-PONG RETREAT] Dropping BUY from {old_px} -> {retreat_px} "
+                                                f"(2nd Bid={second_bid} + 1 tick) to avoid rival peg trap!"
+                                            )
+                                            self.upload_limit_price(retreat_px, side="buy", is_manual=False)
                                 return
                             ts_list.append(now)
                             self._buy_up_move_timestamps = ts_list

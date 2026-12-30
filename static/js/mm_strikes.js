@@ -2760,10 +2760,12 @@ function _applyAutoSettingsToInputs(src) {
   const inpPpMax = document.getElementById('profilePingPongMaxMoves');
   const inpPpWin = document.getElementById('profilePingPongWindowSec');
   const inpPpFreeze = document.getElementById('profilePingPongFreezeSec');
+  const chkPpDrop = document.getElementById('profilePingPongDropSecondBid');
   if (chkPp) chkPp.checked = src.pingpong_enabled !== false;
   if (inpPpMax && src.pingpong_max_up_moves !== undefined) inpPpMax.value = src.pingpong_max_up_moves;
   if (inpPpWin && src.pingpong_window_sec !== undefined) inpPpWin.value = src.pingpong_window_sec;
   if (inpPpFreeze && src.pingpong_freeze_sec !== undefined) inpPpFreeze.value = src.pingpong_freeze_sec;
+  if (chkPpDrop) chkPpDrop.checked = src.pingpong_drop_second_bid !== false;
 }
 
 function onProfileAutoSizingModeChange() {
@@ -2912,6 +2914,7 @@ async function saveProfileSettingsFromModal() {
   const pingpongMaxMoves = Math.max(2, parseInt(document.getElementById('profilePingPongMaxMoves')?.value || '3'));
   const pingpongWindowSec = Math.max(3, parseInt(document.getElementById('profilePingPongWindowSec')?.value || '15'));
   const pingpongFreezeSec = Math.max(5, parseInt(document.getElementById('profilePingPongFreezeSec')?.value || '45'));
+  const pingpongDropSecondBid = document.getElementById('profilePingPongDropSecondBid')?.checked !== false;
 
   const token = document.getElementById('tgModalBotToken')?.value.trim();
   const chatId = document.getElementById('tgModalChatId')?.value.trim();
@@ -2948,6 +2951,7 @@ async function saveProfileSettingsFromModal() {
       pingpong_max_up_moves: pingpongMaxMoves,
       pingpong_window_sec: pingpongWindowSec,
       pingpong_freeze_sec: pingpongFreezeSec,
+      pingpong_drop_second_bid: pingpongDropSecondBid,
       bot_token: token,
       chat_id: chatId,
       notify_secs: sec,
