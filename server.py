@@ -2195,7 +2195,7 @@ def _auto_trade_worker():
             if len(running_trades) >= max_conc and not freed_slot:
                 with _AUTO_TRADE_LOCK:
                     _AUTO_TRADE_STATE["qualified_since"].clear()
-                time.sleep(3.5)
+                time.sleep(5.0)
                 continue
 
             _, scan_data = _compute_and_cache_mm_strikes(
@@ -2206,7 +2206,7 @@ def _auto_trade_worker():
                 min_edge=min_edge,
                 min_oi_btc=min_oi_btc,
                 min_oi_eth=min_oi_eth,
-                max_cache_age=4.0,
+                max_cache_age=5.0,
                 include_all=False,
             )
             qualified_list = (scan_data or {}).get("qualified_strikes") or []
@@ -2304,7 +2304,7 @@ def _auto_trade_worker():
             with _AUTO_TRADE_LOCK:
                 _AUTO_TRADE_STATE["last_error"] = str(loop_e)
             print(f"[AUTO TRADE LOOP ERROR] {loop_e}", flush=True)
-        time.sleep(3.5)
+        time.sleep(5.0)
 
 
 @app.route("/api/mm/auto-trade/status", methods=["GET"])

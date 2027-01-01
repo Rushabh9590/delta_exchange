@@ -586,7 +586,7 @@ def evaluate_mm_strikes(
 
         exp_map = {e["expiry"]: e for e in expiries if e.get("expiry") and not is_expiry_expired(e["expiry"])}
         all_prods = get_all_products(c)
-        live_tickers = get_cached_bulk_tickers(client=c, max_age_seconds=3.5)
+        live_tickers = get_cached_bulk_tickers(client=c, max_age_seconds=5.0)
         preindexed = _get_preindexed_contracts(asset, all_prods, exp_map, atm_strike)
         total_scanned_count = len(preindexed)
 

@@ -666,6 +666,9 @@ def is_expiry_expired(expiry_str: str) -> bool:
 SUPPORTED_OPTION_UNDERLYINGS = ["BTC", "ETH"]
 
 
+_EXPIRY_STRIKES_STRUCT_CACHE: dict[str, dict] = {}
+
+
 def get_options_expiries_and_strikes(underlying="BTC", client: DeltaRestClient = None) -> dict:
     """
     Fetches available expiration dates, strikes, contract value, and live underlying prices for an asset.
@@ -681,24 +684,32 @@ def get_options_expiries_and_strikes(underlying="BTC", client: DeltaRestClient =
             "expiries": []
         }
 
-    all_prods = get_all_products(c)
-    now_utc = datetime.now(timezone.utc)
+    now_ts = time.time()
+    struct_entry = _EXPIRY_STRIKES_STRUCT_CACHE.get(underlying)
+    use_cached_struct = struct_entry is not None and (now_ts - struct_entry["ts"] < 60.0)
 
-    # If cache has no active option contracts (e.g. fresh clone / outdated master_products.json), force live sync
-    has_active_options = any(
-        ("call" in (p.get("contract_type") or "").lower() or "put" in (p.get("contract_type") or "").lower())
-        and (not p.get("settlement_time") or p.get("settlement_time") > now_utc.isoformat())
-        for p in all_prods
-    )
-    if not has_active_options:
-        sync_master_scrips(c, force=True)
-        all_prods = _ALL_PRODUCTS_CACHE
+    if use_cached_struct:
+        contract_value = struct_entry["contract_value"]
+    else:
+        all_prods = get_all_products(c)
+        now_utc = datetime.now(timezone.utc)
+
+        # If cache has no active option contracts (e.g. fresh clone / outdated master_products.json), force live sync
+        has_active_options = any(
+            ("call" in (p.get("contract_type") or "").lower() or "put" in (p.get("contract_type") or "").lower())
+            and (not p.get("settlement_time") or p.get("settlement_time") > now_utc.isoformat())
+            for p in all_prods
+        )
+        if not has_active_options:
+            sync_master_scrips(c, force=True)
+            all_prods = _ALL_PRODUCTS_CACHE
+
+        contract_value = 0.001 if underlying == "BTC" else (0.01 if underlying == "ETH" else 1.0)
 
     # Fetch underlying ticker for spot & mark price & contract value
     spot_price = 0.0
     mark_price = 0.0
     ltp = 0.0
-    contract_value = 0.001 if underlying == "BTC" else (0.01 if underlying == "ETH" else 1.0)
 
     # Fast path: read live spot/mark from public WS cache if available (<0.01ms, no REST call)
     try:
@@ -747,118 +758,122 @@ def get_options_expiries_and_strikes(underlying="BTC", client: DeltaRestClient =
                     if not cached_spot:
                         print(f"[WARN] Failed to fetch ticker for {underlying}USD: {e}")
 
-    now_utc = datetime.now(timezone.utc)
-    expiries_set = set()
-    strikes_map = {}
+    underlying_price = spot_price if spot_price > 0 else (ltp if ltp > 0 else mark_price)
+    futures_price = ltp if ltp > 0 else (mark_price if mark_price > 0 else spot_price)
+    formatted_expiries = []
 
-    for p in all_prods:
-        # Only live active contracts
-        state = p.get("state", "live")
-        if state not in ["live", "active"] and state is not None:
-            continue
+    if use_cached_struct:
+        for base_exp in struct_entry["expiries"]:
+            strikes = base_exp["strikes"]
+            expiry_atm = min(strikes, key=lambda x: abs(x - underlying_price)) if underlying_price > 0 else strikes[len(strikes) // 2]
+            formatted_expiries.append({**base_exp, "atm_strike": expiry_atm})
+    else:
+        now_utc = datetime.now(timezone.utc)
+        expiries_set = set()
+        strikes_map = {}
 
-        c_type = (p.get("contract_type") or "").lower()
-        if "call" not in c_type and "put" not in c_type:
-            continue
+        for p in all_prods:
+            # Only live active contracts
+            state = p.get("state", "live")
+            if state not in ["live", "active"] and state is not None:
+                continue
 
-        u_asset = (p.get("underlying_asset") or {}).get("symbol", "").upper()
-        sym = p.get("symbol", "").upper()
-        if underlying not in u_asset and f"-{underlying}-" not in sym:
-            continue
+            c_type = (p.get("contract_type") or "").lower()
+            if "call" not in c_type and "put" not in c_type:
+                continue
 
-        settlement = p.get("settlement_time")
-        if settlement:
-            try:
-                clean_settle = str(settlement).replace("Z", "+00:00")
-                settle_dt = datetime.fromisoformat(clean_settle)
-                if settle_dt.tzinfo is None:
-                    settle_dt = settle_dt.replace(tzinfo=timezone.utc)
-                if settle_dt <= now_utc:
-                    continue
-            except Exception:
-                pass
+            u_asset = (p.get("underlying_asset") or {}).get("symbol", "").upper()
+            sym = p.get("symbol", "").upper()
+            if underlying not in u_asset and f"-{underlying}-" not in sym:
+                continue
 
-        strike = float(p.get("strike_price") or 0) if p.get("strike_price") else None
-
-        if p.get("contract_value"):
-            try:
-                contract_value = float(p.get("contract_value"))
-            except Exception:
-                pass
-
-        parts = sym.split("-")
-        exp_str = None
-        if len(parts) >= 4:
-            exp_str = parts[-1]
-        elif settlement:
-            exp_str = str(settlement)
-
-        if exp_str:
-            # If exp_str is DDMMYY format (e.g. 021026), check if expired at 12:00 UTC
-            if len(exp_str) == 6 and exp_str.isdigit():
+            settlement = p.get("settlement_time")
+            if settlement:
                 try:
-                    exp_dt = datetime.strptime(exp_str, "%d%m%y").replace(hour=12, minute=0, second=0, tzinfo=timezone.utc)
-                    if exp_dt <= now_utc:
+                    clean_settle = str(settlement).replace("Z", "+00:00")
+                    settle_dt = datetime.fromisoformat(clean_settle)
+                    if settle_dt.tzinfo is None:
+                        settle_dt = settle_dt.replace(tzinfo=timezone.utc)
+                    if settle_dt <= now_utc:
                         continue
                 except Exception:
                     pass
 
-            expiries_set.add(exp_str)
-            if exp_str not in strikes_map:
-                strikes_map[exp_str] = set()
-            if strike:
-                strikes_map[exp_str].add(strike)
+            strike = float(p.get("strike_price") or 0) if p.get("strike_price") else None
 
-    def parse_expiry_date(exp):
-        try:
-            return datetime.strptime(exp, "%d%m%y").replace(hour=12, minute=0, second=0, tzinfo=timezone.utc)
-        except Exception:
+            if p.get("contract_value"):
+                try:
+                    contract_value = float(p.get("contract_value"))
+                except Exception:
+                    pass
+
+            parts = sym.split("-")
+            exp_str = None
+            if len(parts) >= 4:
+                exp_str = parts[-1]
+            elif settlement:
+                exp_str = str(settlement)
+
+            if exp_str:
+                # If exp_str is DDMMYY format (e.g. 021026), check if expired at 12:00 UTC
+                if len(exp_str) == 6 and exp_str.isdigit():
+                    try:
+                        exp_dt = datetime.strptime(exp_str, "%d%m%y").replace(hour=12, minute=0, second=0, tzinfo=timezone.utc)
+                        if exp_dt <= now_utc:
+                            continue
+                    except Exception:
+                        pass
+
+                expiries_set.add(exp_str)
+                if exp_str not in strikes_map:
+                    strikes_map[exp_str] = set()
+                if strike:
+                    strikes_map[exp_str].add(strike)
+
+        def parse_expiry_date(exp):
             try:
-                clean_exp = str(exp).replace("Z", "+00:00")
-                dt = datetime.fromisoformat(clean_exp)
-                return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+                return datetime.strptime(exp, "%d%m%y").replace(hour=12, minute=0, second=0, tzinfo=timezone.utc)
             except Exception:
-                return datetime.max.replace(tzinfo=timezone.utc)
+                try:
+                    clean_exp = str(exp).replace("Z", "+00:00")
+                    dt = datetime.fromisoformat(clean_exp)
+                    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+                except Exception:
+                    return datetime.max.replace(tzinfo=timezone.utc)
 
-    def format_expiry_label(exp):
-        try:
-            dt = datetime.strptime(exp, "%d%m%y")
-            return dt.strftime("%d %b %Y")
-        except Exception:
-            return exp
+        def format_expiry_label(exp):
+            try:
+                dt = datetime.strptime(exp, "%d%m%y")
+                return dt.strftime("%d %b %Y")
+            except Exception:
+                return exp
 
-    # Sort expiries chronologically by date
-    sorted_exp_list = sorted(list(expiries_set), key=parse_expiry_date)
-    formatted_expiries = []
+        # Sort expiries chronologically by date
+        sorted_exp_list = sorted(list(expiries_set), key=parse_expiry_date)
+        base_expiries_cache = []
 
-    underlying_price = spot_price if spot_price > 0 else (ltp if ltp > 0 else mark_price)
-    futures_price = ltp if ltp > 0 else (mark_price if mark_price > 0 else spot_price)
+        for exp in sorted_exp_list:
+            strikes = sorted(list(strikes_map.get(exp, [])))
+            if strikes:
+                expiry_atm = min(strikes, key=lambda x: abs(x - underlying_price)) if underlying_price > 0 else strikes[len(strikes) // 2]
+                step = (strikes[1] - strikes[0]) if len(strikes) >= 2 else None
+                base_entry = {
+                    "expiry": exp,
+                    "label": format_expiry_label(exp),
+                    "strikes": strikes,
+                    "min_strike": min(strikes),
+                    "max_strike": max(strikes),
+                    "total_strikes": len(strikes),
+                    "strike_step": step,
+                }
+                base_expiries_cache.append(base_entry)
+                formatted_expiries.append({**base_entry, "atm_strike": expiry_atm})
 
-    for exp in sorted_exp_list:
-        strikes = sorted(list(strikes_map.get(exp, [])))
-        if strikes:
-            # Calculate specific ATM strike for THIS particular expiry date
-            expiry_atm = None
-            if underlying_price > 0:
-                expiry_atm = min(strikes, key=lambda x: abs(x - underlying_price))
-            else:
-                expiry_atm = strikes[len(strikes) // 2]
-
-            # Calculate approximate strike interval
-            step = None
-            if len(strikes) >= 2:
-                step = strikes[1] - strikes[0]
-
-            formatted_expiries.append({
-                "expiry": exp,
-                "label": format_expiry_label(exp),
-                "strikes": strikes,
-                "atm_strike": expiry_atm,
-                "min_strike": min(strikes),
-                "max_strike": max(strikes),
-                "total_strikes": len(strikes),
-                "strike_step": step
-            })
+        _EXPIRY_STRIKES_STRUCT_CACHE[underlying] = {
+            "ts": now_ts,
+            "expiries": base_expiries_cache,
+            "contract_value": contract_value,
+        }
 
     # Default ATM strike from first available expiry
     atm_strike = formatted_expiries[0]["atm_strike"] if formatted_expiries else None
