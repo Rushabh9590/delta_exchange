@@ -143,7 +143,7 @@ def start_mm_background_scanner(interval_seconds: float = 4.0):
         _MM_SCANNER_RUNNING = True
 
     def _worker():
-        eff_interval = max(5.0, float(interval_seconds or 5.0))
+        eff_interval = max(15.0, float(interval_seconds or 15.0))
         print(f"{COLOR_GREEN}[MM TELEGRAM SCANNER DAEMON]{COLOR_RESET} Background scanner active (Interval: {eff_interval}s). 24/7 Telegram alerts running without browser.", flush=True)
         time.sleep(2.0)
         while True:

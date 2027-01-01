@@ -4032,14 +4032,32 @@ class DeltaMMEngine:
         if len(self.history_cycles) > max_items:
             self.history_cycles = self.history_cycles[-max_items:]
 
+    def _unsubscribe_if_unused(self, symbols_to_check: list[str]):
+        """Unsubscribes finished option symbols from public WS if no active cycle uses them."""
+        if not symbols_to_check:
+            return
+        active_syms = {c.symbol for c in self.active_cycles.values() if getattr(c, "symbol", None)}
+        unused = [s for s in set(symbols_to_check) if s and s not in active_syms]
+        if unused:
+            try:
+                ws_mgr = get_public_ws_manager()
+                if ws_mgr and hasattr(ws_mgr, "unsubscribe_symbols"):
+                    ws_mgr.unsubscribe_symbols(unused)
+            except Exception:
+                pass
+
     def on_cycle_state_changed(self, cycle: MMTradeCycle):
         """Called whenever a trade cycle updates its state."""
         with self._lock:
+            removed_sym = None
             if cycle.state in ("COMPLETED_PROFIT", "COMPLETED_COST", "CANCELLED", "ERROR", "REJECTED_MAX_OI"):
                 if cycle.trade_id in self.active_cycles:
                     self._add_history(cycle.to_dict(), max_items=50)
                     self.active_cycles.pop(cycle.trade_id, None)
+                    removed_sym = cycle.symbol
             save_all_trades_state(self.active_cycles, self.history_cycles)
+            if removed_sym:
+                self._unsubscribe_if_unused([removed_sym])
 
     def start_trade(
         self,
@@ -4144,11 +4162,15 @@ class DeltaMMEngine:
                 else:
                     active_list.append(c.to_dict())
 
+            removed_syms = []
             for tid in to_remove:
-                self.active_cycles.pop(tid, None)
+                removed_c = self.active_cycles.pop(tid, None)
+                if removed_c and getattr(removed_c, "symbol", None):
+                    removed_syms.append(removed_c.symbol)
 
             if to_remove:
                 save_all_trades_state(self.active_cycles, self.history_cycles)
+                self._unsubscribe_if_unused(removed_syms)
 
         # Log completion outside the lock to prevent nested re-entrancy
         for c, log_msg in finalized_logs:

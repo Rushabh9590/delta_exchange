@@ -427,6 +427,38 @@ class DeltaWebSocketManager:
                 if self.verbose:
                     print(f"[WS SUB ERROR] {e}", flush=True)
 
+    def unsubscribe_symbols(self, symbols_to_remove):
+        """Dynamically unsubscribes finished option symbols to keep WS CPU & RAM minimal."""
+        if not symbols_to_remove:
+            return
+        protected = {"BTCUSD", "ETHUSD"}
+        to_remove = []
+        with self._lock:
+            for s in symbols_to_remove:
+                if not s or s in protected:
+                    continue
+                if s in self.symbols:
+                    self.symbols.remove(s)
+                    to_remove.append(s)
+                self.market_data.pop(s, None)
+        if to_remove and self.is_connected and self.ws_app:
+            try:
+                sub_payload = {
+                    "type": "unsubscribe",
+                    "payload": {
+                        "channels": [
+                            {"name": "ob_l1", "symbols": to_remove},
+                            {"name": "mark_price", "symbols": to_remove},
+                        ]
+                    },
+                }
+                self.ws_app.send(fast_json_dumps(sub_payload))
+                if self.verbose:
+                    print(f"[WS DYNAMIC UNSUB] Unsubscribed {to_remove}", flush=True)
+            except Exception as e:
+                if self.verbose:
+                    print(f"[WS UNSUB ERROR] {e}", flush=True)
+
     def get_latest_quote(self, symbol="BTCUSD"):
         """Returns the latest quote dictionary for the specified symbol."""
         with self._lock:
