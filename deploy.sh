@@ -14,20 +14,19 @@ echo "[1/4] Pulling latest code from origin/master..."
 git fetch origin master
 git reset --hard origin/master
 
-# 2. Restart Python server tmux session
-echo "[2/4] Stopping existing Python server..."
+# 2. Restart systemd service (stop any leftover tmux pyserver if present)
+echo "[2/4] Restarting delta-exchange systemd service..."
 if tmux has-session -t pyserver 2>/dev/null; then
     tmux kill-session -t pyserver
-    echo "Killed existing pyserver tmux session."
+    echo "Killed legacy pyserver tmux session."
 fi
 
-# Ensure port 5000 is freed
-fuser -k 5000/tcp 2>/dev/null || true
-sleep 1
+sudo systemctl restart delta-exchange
 
-# 3. Start Python server & Cloudflare tunnel
-echo "[3/4] Launching application with start_delta.sh..."
-bash ./start_delta.sh
+# 3. Verify service health
+echo "[3/4] Checking service status..."
+sleep 2
+sudo systemctl is-active --quiet delta-exchange && echo "delta-exchange service is ACTIVE."
 
 echo "[4/4] Deployment finished successfully!"
 echo "Current Git Commit: $(git rev-parse --short HEAD)"
